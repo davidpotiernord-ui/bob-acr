@@ -189,6 +189,11 @@ async function resolveWidgetTenant(req) {
         ).catch(() => ({ rows: [] }));
         if (sRes.rows[0]) return sRes.rows[0];
       }
+      const kRes = await db.query(
+        "SELECT t.id, t.name FROM tenant_api_keys k JOIN tenants t ON t.id = k.tenant_id WHERE k.key_hash = $1 AND k.revoked_at IS NULL LIMIT 1",
+        [hash]
+      ).catch(() => ({ rows: [] }));
+      if (kRes.rows[0]) return kRes.rows[0];
       const tRes = await db.query(
         "SELECT id, name FROM tenants WHERE api_key_hash = $1 OR id::text = $2 LIMIT 1",
         [hash, bearer]
