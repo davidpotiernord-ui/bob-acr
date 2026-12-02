@@ -130,7 +130,7 @@ router.get("/admin/overview", async (req, res) => {
       client.query(
         `SELECT
            COUNT(*)::int AS total_documents,
-           COUNT(*) FILTER (WHERE status = 'published')::int AS published_documents,
+           COUNT(*) FILTER (WHERE status IN ('active', 'published'))::int AS published_documents,
            COUNT(*) FILTER (WHERE requires_acknowledgment = true)::int AS mandatory_ack_documents
          FROM documents`
       ),

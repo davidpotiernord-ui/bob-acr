@@ -29,7 +29,7 @@ function ensureEscalationColumns() {
   return schemaReadyPromise;
 }
 
-async function notifyReferentWebhook({ tenantName, reference, channel, moduleCode, questionTopic }) {
+async function notifyReferentWebhook({ tenantId = null, tenantName, reference, channel, moduleCode, questionTopic }) {
   const webhookUrl = process.env.REFERENT_WEBHOOK_URL;
   const payload = {
     event: "bob.anonymous_escalation",
@@ -56,7 +56,7 @@ async function notifyReferentWebhook({ tenantName, reference, channel, moduleCod
     });
   } catch (err) {
     await logProviderError({
-      tenantId: req.tenant?.id || null,
+      tenantId,
       category: 'rag_query',
       severity: 'error',
       errorCode: err?.code || 'RAG_QUERY_FAIL',
@@ -165,7 +165,7 @@ router.post("/query", async (req, res) => {
          1 - (dc.embedding <=> $1::vector(1536)) AS similarity
        FROM document_chunks dc
        LEFT JOIN documents d ON d.id = dc.document_id
-       WHERE (d.status = 'published' OR d.status IS NULL) ${moduleFilter}
+       WHERE (d.status IN ('active', 'published') OR d.status IS NULL) ${moduleFilter}
        ORDER BY dc.embedding <=> $1::vector(1536)
        LIMIT 4`,
       params
@@ -322,6 +322,8 @@ router.post("/escalate", async (req, res) => {
     const reference = row.id.slice(0, 8).toUpperCase();
 
     notifyReferentWebhook({
+      tenantId: req.tenant.id,
+      tenantId: req.tenant.id,
       tenantName: req.tenant.name,
       reference,
       channel: row.channel,

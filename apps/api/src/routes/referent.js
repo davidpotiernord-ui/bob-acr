@@ -106,7 +106,7 @@ router.get("/referent/me", referentTokenAuth, async (req, res) => {
     return res.json({ status: "ok", tenant: req.tenant, referent: req.referent, documents: docsRes.rows, acknowledgments: acksRes.rows, escalations: escsRes.rows, pushes: pushesRes.rows, push_responses: pushResponsesRes.rows });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    console.error("Erreur /referent/me:", err.message); return res.status(500).json({ status: "error", message: "Erreur chargement espace référent.", detail: err.message });
+    console.error("Erreur /referent/me:", err.message); return res.status(500).json({ status: "error", message: "Erreur chargement espace référent." });
   } finally { client.release(); }
 });
 
@@ -145,7 +145,7 @@ router.post("/referent/pushes", referentTokenAuth, async (req, res) => {
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("Erreur POST /referent/pushes:", err.message);
-    return res.status(500).json({ status: "error", message: "Erreur diffusion du push.", detail: err.message });
+    return res.status(500).json({ status: "error", message: "Erreur diffusion du push." });
   } finally {
     client.release();
   }
@@ -182,14 +182,24 @@ async function resolveWidgetTenant(req) {
     const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
     if (bearer) {
       const hash = crypto.createHash("sha256").update(bearer).digest("hex");
+      if (bearer.startsWith("bob_sess_")) {
+        const sRes = await db.query(
+          "SELECT t.id, t.name FROM user_sessions s JOIN tenants t ON t.id = s.tenant_id WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW() LIMIT 1",
+          [hash]
+        ).catch(() => ({ rows: [] }));
+        if (sRes.rows[0]) return sRes.rows[0];
+      }
       const tRes = await db.query(
         "SELECT id, name FROM tenants WHERE api_key_hash = $1 OR id::text = $2 LIMIT 1",
         [hash, bearer]
       ).catch(() => ({ rows: [] }));
       if (tRes.rows[0]) return tRes.rows[0];
     }
-    const fallback = await db.query("SELECT id, name FROM tenants WHERE id = '11111111-1111-1111-1111-111111111111' LIMIT 1");
-    return fallback.rows[0] || null;
+    if (process.env.ALLOW_DEV_WIDGET_FALLBACK === "true") {
+      const fallback = await db.query("SELECT id, name FROM tenants WHERE id = '11111111-1111-1111-1111-111111111111' LIMIT 1");
+      return fallback.rows[0] || null;
+    }
+    return null;
   } catch (err) {
     console.error("Erreur resolveWidgetTenant:", err.message);
     return null;
@@ -405,7 +415,7 @@ router.post("/referent/escalations/:id/reply", referentTokenAuth, async (req, re
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("Erreur POST /referent/escalations/:id/reply:", err.message);
-    return res.status(500).json({ status: "error", message: "Erreur publication de la réponse.", detail: err.message });
+    return res.status(500).json({ status: "error", message: "Erreur publication de la réponse." });
   } finally {
     client.release();
   }
