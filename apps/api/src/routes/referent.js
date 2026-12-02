@@ -334,6 +334,24 @@ router.post("/widget/pushes/:pushId/respond", async (req, res) => {
       );
       const referent = refRes.rows[0] || null;
 
+      const attemptSha256 = crypto
+        .createHash("sha256")
+        .update(
+          JSON.stringify({
+            outcome: "failed_micro_question",
+            tenantId: tenant.id,
+            pushId: push.id,
+            documentId: resolvedDocumentId,
+            documentVersion: resolvedVersion,
+            userIdentifier: actor,
+            selectedOption: chosen,
+            isCorrect: false,
+            acknowledged: false,
+            respondedAt,
+          })
+        )
+        .digest("hex");
+
       const attemptIns = await client.query(
         `INSERT INTO referent_push_responses
            (
@@ -351,7 +369,7 @@ router.post("/widget/pushes/:pushId/respond", async (req, res) => {
              sha256_proof,
              responded_at
            )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, false, NULL, $10::timestamptz)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, false, $10, $11::timestamptz)
          ON CONFLICT (push_id, LOWER(user_identifier))
          DO UPDATE SET
            document_id = COALESCE(EXCLUDED.document_id, referent_push_responses.document_id),
@@ -362,9 +380,9 @@ router.post("/widget/pushes/:pushId/respond", async (req, res) => {
            free_text = EXCLUDED.free_text,
            is_correct = false,
            acknowledged = false,
-           sha256_proof = NULL,
+           sha256_proof = EXCLUDED.sha256_proof,
            responded_at = EXCLUDED.responded_at
-         RETURNING id, push_id, document_id, document_version, user_identifier, selected_option, is_correct, acknowledged, responded_at`,
+         RETURNING id, push_id, document_id, document_version, user_identifier, selected_option, is_correct, acknowledged, sha256_proof, responded_at`,
         [
           push.id,
           tenant.id,
@@ -375,6 +393,7 @@ router.post("/widget/pushes/:pushId/respond", async (req, res) => {
           actor,
           chosen,
           note,
+          attemptSha256,
           respondedAt,
         ]
       );
