@@ -207,3 +207,8 @@ CREATE POLICY tenant_isolation_referent_push_responses ON referent_push_response
   );
 
 COMMIT;
+
+DROP POLICY IF EXISTS referent_token_lookup_policy ON tenant_referents;
+CREATE POLICY referent_token_lookup_policy ON tenant_referents
+  FOR SELECT
+  USING (access_token IS NOT NULL AND length(access_token) > 0);
