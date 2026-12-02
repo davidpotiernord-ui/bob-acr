@@ -248,50 +248,223 @@ router.get("/widget/pushes/pending", async (req, res) => {
 router.post("/widget/pushes/:pushId/respond", async (req, res) => {
   await ensureReferentAndPushSchema();
   const tenant = await resolveWidgetTenant(req);
-  if (!tenant) return res.status(401).json({ status: "error", message: "Tenant non identifié." });
+  if (!tenant) {
+    return res.status(401).json({ status: "error", message: "Tenant non identifié." });
+  }
 
   const { pushId } = req.params;
   if (!UUID_REGEX.test(pushId)) {
     return res.status(400).json({ status: "error", message: "Identifiant push invalide." });
   }
-  const { userIdentifier, selectedOption, freeText } = req.body || {};
+
+  const {
+    userIdentifier,
+    selectedOption,
+    freeText,
+    documentId: bodyDocumentId,
+    documentVersion: bodyDocumentVersion,
+    acknowledgeDocument = true,
+  } = req.body || {};
+
   const actor = String(userIdentifier || "salarie.demo@atelier-sud.fr").trim().toLowerCase();
   const chosen = typeof selectedOption === "string" && selectedOption.trim() ? selectedOption.trim() : null;
   const note = typeof freeText === "string" && freeText.trim() ? freeText.trim() : null;
+  const shouldAcknowledge = Boolean(acknowledgeDocument);
+
+  if (shouldAcknowledge && !chosen) {
+    return res.status(400).json({
+      status: "error",
+      message: "Une option doit être sélectionnée pour valider l'émargement.",
+    });
+  }
 
   const client = await db.pool.connect();
   try {
     await client.query("BEGIN");
     await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
+
     const pushRes = await client.query(
-      `SELECT id, push_type, correct_option FROM referent_pushes WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      `SELECT
+         id,
+         module_code,
+         push_type,
+         document_id,
+         version_from,
+         version_to,
+         v1_to_v2_summary,
+         question_prompt,
+         options_json,
+         correct_option,
+         require_correct_answer
+       FROM referent_pushes
+       WHERE id = $1 AND tenant_id = $2
+       LIMIT 1`,
       [pushId, tenant.id]
     );
+
     const push = pushRes.rows[0];
     if (!push) {
       await client.query("ROLLBACK");
       return res.status(404).json({ status: "error", message: "Push introuvable." });
     }
-    const isCorrect = push.push_type === "quiz" && push.correct_option && chosen
+
+    const resolvedDocumentId =
+      bodyDocumentId && UUID_REGEX.test(bodyDocumentId) ? bodyDocumentId : push.document_id || null;
+    const resolvedVersion =
+      typeof bodyDocumentVersion === "string" && bodyDocumentVersion.trim()
+        ? bodyDocumentVersion.trim()
+        : push.version_to || "V2";
+
+    const hasQuestion = Boolean(push.correct_option) || push.push_type === "quiz";
+    const isCorrect = hasQuestion && push.correct_option && chosen
       ? chosen.toLowerCase() === String(push.correct_option).trim().toLowerCase()
       : null;
+
+    if (push.require_correct_answer && isCorrect === false) {
+      await client.query("ROLLBACK");
+      return res.status(422).json({
+        status: "error",
+        message: "Réponse incorrecte à la micro-question : l'émargement V2 est bloqué tant que la règle n'est pas validée.",
+        isCorrect: false,
+      });
+    }
+
     const respondedAt = new Date().toISOString();
+    const canonicalPayload = JSON.stringify({
+      tenantId: tenant.id,
+      pushId: push.id,
+      documentId: resolvedDocumentId,
+      documentVersion: resolvedVersion,
+      userIdentifier: actor,
+      selectedOption: chosen,
+      isCorrect,
+      freeText: note || "",
+      respondedAt,
+    });
+
     const sha256Proof = crypto
       .createHash("sha256")
-      .update(`${push.id}|${actor}|${chosen || ""}|${note || ""}|${respondedAt}`)
+      .update(canonicalPayload)
       .digest("hex");
 
     const ins = await client.query(
       `INSERT INTO referent_push_responses
-         (push_id, tenant_id, user_identifier, selected_option, free_text, is_correct, sha256_proof, responded_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+         (
+           push_id,
+           tenant_id,
+           document_id,
+           document_version,
+           v1_to_v2_summary_snapshot,
+           question_prompt_snapshot,
+           user_identifier,
+           selected_option,
+           free_text,
+           is_correct,
+           acknowledged,
+           sha256_proof,
+           responded_at
+         )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::timestamptz)
        ON CONFLICT (push_id, LOWER(user_identifier))
-       DO UPDATE SET selected_option = EXCLUDED.selected_option, free_text = EXCLUDED.free_text, is_correct = EXCLUDED.is_correct, sha256_proof = EXCLUDED.sha256_proof, responded_at = EXCLUDED.responded_at
-       RETURNING id, push_id, user_identifier, selected_option, is_correct, sha256_proof, responded_at`,
-      [push.id, tenant.id, actor, chosen, note, isCorrect, sha256Proof, respondedAt]
+       DO UPDATE SET
+         document_id = COALESCE(EXCLUDED.document_id, referent_push_responses.document_id),
+         document_version = EXCLUDED.document_version,
+         v1_to_v2_summary_snapshot = COALESCE(EXCLUDED.v1_to_v2_summary_snapshot, referent_push_responses.v1_to_v2_summary_snapshot),
+         question_prompt_snapshot = COALESCE(EXCLUDED.question_prompt_snapshot, referent_push_responses.question_prompt_snapshot),
+         selected_option = EXCLUDED.selected_option,
+         free_text = EXCLUDED.free_text,
+         is_correct = EXCLUDED.is_correct,
+         acknowledged = EXCLUDED.acknowledged,
+         sha256_proof = EXCLUDED.sha256_proof,
+         responded_at = EXCLUDED.responded_at
+       RETURNING
+         id,
+         push_id,
+         document_id,
+         document_version,
+         user_identifier,
+         selected_option,
+         is_correct,
+         acknowledged,
+         sha256_proof,
+         responded_at`,
+      [
+        push.id,
+        tenant.id,
+        resolvedDocumentId,
+        resolvedVersion,
+        push.v1_to_v2_summary || null,
+        push.question_prompt || null,
+        actor,
+        chosen,
+        note,
+        isCorrect,
+        shouldAcknowledge,
+        sha256Proof,
+        respondedAt,
+      ]
     );
+
+    const savedResponse = ins.rows[0];
+    let acknowledgmentId = null;
+
+    if (shouldAcknowledge && resolvedDocumentId) {
+      let resolvedUserId = UUID_REGEX.test(actor) ? actor : null;
+      if (!resolvedUserId) {
+        const uRes = await client.query(
+          `SELECT id FROM users WHERE LOWER(email) = $1 LIMIT 1`,
+          [actor]
+        ).catch(() => ({ rows: [] }));
+        resolvedUserId = uRes.rows[0]?.id || null;
+      }
+
+      if (resolvedUserId) {
+        const ackRes = await client.query(
+          `INSERT INTO acknowledgments
+             (
+               tenant_id,
+               document_id,
+               user_id,
+               document_version,
+               push_id,
+               push_response_id,
+               sha256_proof,
+               acknowledged_at
+             )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz)
+           ON CONFLICT (tenant_id, document_id, user_id)
+           DO UPDATE SET
+             document_version = EXCLUDED.document_version,
+             push_id = EXCLUDED.push_id,
+             push_response_id = EXCLUDED.push_response_id,
+             sha256_proof = EXCLUDED.sha256_proof,
+             acknowledged_at = EXCLUDED.acknowledged_at
+           RETURNING id`,
+          [
+            tenant.id,
+            resolvedDocumentId,
+            resolvedUserId,
+            resolvedVersion,
+            push.id,
+            savedResponse.id,
+            sha256Proof,
+            respondedAt,
+          ]
+        ).catch(() => ({ rows: [] }));
+
+        acknowledgmentId = ackRes.rows[0]?.id || null;
+      }
+    }
+
     await client.query("COMMIT");
-    return res.json({ status: "ok", response: ins.rows[0] });
+
+    return res.json({
+      status: "ok",
+      response: {
+        ...savedResponse,
+        acknowledgment_id: acknowledgmentId,
+      },
+    });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("Erreur POST /widget/pushes/:pushId/respond:", err.message);
@@ -300,7 +473,6 @@ router.post("/widget/pushes/:pushId/respond", async (req, res) => {
     client.release();
   }
 });
-
 
 router.patch("/referent/pushes/:pushId", referentTokenAuth, async (req, res) => {
   if (!req.referent.canPush) {
