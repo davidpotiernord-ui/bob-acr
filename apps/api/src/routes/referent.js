@@ -287,6 +287,7 @@ router.post("/widget/pushes/:pushId/respond", async (req, res) => {
       `SELECT
          id,
          module_code,
+         title,
          push_type,
          document_id,
          version_from,
@@ -320,16 +321,84 @@ router.post("/widget/pushes/:pushId/respond", async (req, res) => {
       ? chosen.toLowerCase() === String(push.correct_option).trim().toLowerCase()
       : null;
 
+    const respondedAt = new Date().toISOString();
+
     if (push.require_correct_answer && isCorrect === false) {
-      await client.query("ROLLBACK");
+      const refRes = await client.query(
+        `SELECT id, full_name, email, role, scopes
+         FROM tenant_referents
+         WHERE tenant_id = $1 AND ($2::text IS NULL OR $2::text = ANY(scopes))
+         ORDER BY CASE WHEN role = 'referent_metier' THEN 0 ELSE 1 END, created_at ASC
+         LIMIT 1`,
+        [tenant.id, push.module_code || "socle_ri"]
+      );
+      const referent = refRes.rows[0] || null;
+
+      const attemptIns = await client.query(
+        `INSERT INTO referent_push_responses
+           (
+             push_id,
+             tenant_id,
+             document_id,
+             document_version,
+             v1_to_v2_summary_snapshot,
+             question_prompt_snapshot,
+             user_identifier,
+             selected_option,
+             free_text,
+             is_correct,
+             acknowledged,
+             sha256_proof,
+             responded_at
+           )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, false, false, NULL, $10::timestamptz)
+         ON CONFLICT (push_id, LOWER(user_identifier))
+         DO UPDATE SET
+           document_id = COALESCE(EXCLUDED.document_id, referent_push_responses.document_id),
+           document_version = EXCLUDED.document_version,
+           v1_to_v2_summary_snapshot = COALESCE(EXCLUDED.v1_to_v2_summary_snapshot, referent_push_responses.v1_to_v2_summary_snapshot),
+           question_prompt_snapshot = COALESCE(EXCLUDED.question_prompt_snapshot, referent_push_responses.question_prompt_snapshot),
+           selected_option = EXCLUDED.selected_option,
+           free_text = EXCLUDED.free_text,
+           is_correct = false,
+           acknowledged = false,
+           sha256_proof = NULL,
+           responded_at = EXCLUDED.responded_at
+         RETURNING id, push_id, document_id, document_version, user_identifier, selected_option, is_correct, acknowledged, responded_at`,
+        [
+          push.id,
+          tenant.id,
+          resolvedDocumentId,
+          resolvedVersion,
+          push.v1_to_v2_summary || null,
+          push.question_prompt || null,
+          actor,
+          chosen,
+          note,
+          respondedAt,
+        ]
+      );
+
+      await client.query("COMMIT");
+
+      const refLabel = referent ? `${referent.full_name} (${referent.email})` : "du périmètre";
       return res.status(422).json({
         status: "error",
-        message: "Réponse incorrecte à la micro-question : l'émargement V2 est bloqué tant que la règle n'est pas validée.",
+        code: "MICRO_QUESTION_FAILED",
+        message: "Réponse incorrecte à la micro-question : l'émargement V2 reste bloqué tant que la règle n'est pas validée.",
         isCorrect: false,
+        acknowledged: false,
+        needsEscalationPrompt: true,
+        escalationPrompt: `Souhaitez-vous que le référent ${refLabel} vous explique ?`,
+        choices: [
+          { id: "no_understood", label: "Non, j'ai compris", action: "retry_question" },
+          { id: "yes_explain", label: "Oui, je souhaite des explications", action: "escalate_to_referent" },
+        ],
+        referent,
+        attempt: attemptIns.rows[0],
       });
     }
 
-    const respondedAt = new Date().toISOString();
     const canonicalPayload = JSON.stringify({
       tenantId: tenant.id,
       pushId: push.id,
@@ -469,6 +538,92 @@ router.post("/widget/pushes/:pushId/respond", async (req, res) => {
     await client.query("ROLLBACK").catch(() => {});
     console.error("Erreur POST /widget/pushes/:pushId/respond:", err.message);
     return res.status(500).json({ status: "error", message: "Erreur enregistrement réponse push." });
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/widget/pushes/:pushId/escalate", async (req, res) => {
+  await ensureReferentAndPushSchema();
+  const tenant = await resolveWidgetTenant(req);
+  if (!tenant) {
+    return res.status(401).json({ status: "error", message: "Tenant non identifié." });
+  }
+
+  const { pushId } = req.params;
+  if (!UUID_REGEX.test(pushId)) {
+    return res.status(400).json({ status: "error", message: "Identifiant push invalide." });
+  }
+
+  const { userIdentifier, selectedOption, message } = req.body || {};
+  const actor = String(userIdentifier || "salarie.demo@atelier-sud.fr").trim().toLowerCase();
+  const wrongChoice = typeof selectedOption === "string" && selectedOption.trim() ? selectedOption.trim() : null;
+  const customNote = typeof message === "string" && message.trim() ? message.trim() : null;
+
+  const client = await db.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
+
+    const pushRes = await client.query(
+      `SELECT id, module_code, title, document_id, version_to, question_prompt
+       FROM referent_pushes
+       WHERE id = $1 AND tenant_id = $2
+       LIMIT 1`,
+      [pushId, tenant.id]
+    );
+    const push = pushRes.rows[0];
+    if (!push) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ status: "error", message: "Push introuvable." });
+    }
+
+    const refRes = await client.query(
+      `SELECT id, full_name, email, role, scopes
+       FROM tenant_referents
+       WHERE tenant_id = $1 AND ($2::text IS NULL OR $2::text = ANY(scopes))
+       ORDER BY CASE WHEN role = 'referent_metier' THEN 0 ELSE 1 END, created_at ASC
+       LIMIT 1`,
+      [tenant.id, push.module_code || "socle_ri"]
+    );
+    const referent = refRes.rows[0] || null;
+
+    const topic = [
+      `${actor} n'a pas compris la micro-question`,
+      push.title ? `(${push.title} ${push.version_to || "V2"})` : "",
+      wrongChoice ? `— choix: "${wrongChoice}"` : "",
+      referent?.email ? `→ référent: ${referent.email}` : "",
+      customNote ? `— ${customNote}` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    const escIns = await client.query(
+      `INSERT INTO query_logs
+         (tenant_id, channel, module_code, cited_document_id, question_topic, unanswered_flag, was_escalated, escalated_to_role)
+       VALUES ($1, 'widget_push_quiz', $2, $3, $4, true, true, $5)
+       RETURNING id, module_code, cited_document_id, question_topic, was_escalated, unanswered_flag, escalated_to_role, created_at`,
+      [
+        tenant.id,
+        push.module_code || "socle_ri",
+        push.document_id || null,
+        topic,
+        referent?.role || "referent_metier",
+      ]
+    ).catch(() => ({ rows: [] }));
+
+    await client.query("COMMIT");
+
+    return res.json({
+      status: "ok",
+      acknowledged: false,
+      referent,
+      escalation: escIns.rows[0] || null,
+    });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Erreur POST /widget/pushes/:pushId/escalate:", err.message);
+    return res.status(500).json({ status: "error", message: "Erreur création escalade référent." });
   } finally {
     client.release();
   }
