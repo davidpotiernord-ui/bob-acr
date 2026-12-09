@@ -40,7 +40,11 @@ function ensureAdminSchema() {
         );
 
         ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token VARCHAR(96);
-        UPDATE tenant_referents SET access_token = encode(gen_random_bytes(24), 'hex') WHERE access_token IS NULL;
+        ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_hash VARCHAR(64);
+        ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_expires_at TIMESTAMPTZ;
+        ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_revoked_at TIMESTAMPTZ;
+        UPDATE tenant_referents SET access_token = encode(gen_random_bytes(24), 'hex') WHERE access_token IS NULL AND access_token_hash IS NULL;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_token_hash ON tenant_referents (access_token_hash) WHERE access_token_hash IS NOT NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_tenant_email
           ON tenant_referents (tenant_id, LOWER(email));
       `)
@@ -81,17 +85,27 @@ function sanitizeScopes(rawScopes) {
   return filtered.length > 0 ? filtered : ["socle_ri"];
 }
 
-function mapReferentRow(row) {
-  return {
+function mapReferentRow(row, options = {}) {
+  const revoked = Boolean(row.access_token_revoked_at);
+  const expired = Boolean(row.access_token_expires_at && new Date(row.access_token_expires_at) <= new Date());
+  const payload = {
     id: row.id,
     name: row.full_name,
     email: row.email,
     role: row.role,
     accessLevel: row.access_level,
     scopes: Array.isArray(row.scopes) && row.scopes.length > 0 ? row.scopes : ["socle_ri"],
-    accessToken: row.access_token || null,
+    tokenExpiresAt: row.access_token_expires_at || null,
+    tokenRevokedAt: row.access_token_revoked_at || null,
+    tokenStatus: revoked ? "revoked" : expired ? "expired" : "active",
     createdAt: row.created_at,
   };
+  if (options.plainToken) {
+    payload.accessToken = options.plainToken;
+  } else if (row.access_token) {
+    payload.accessToken = row.access_token;
+  }
+  return payload;
 }
 
 async function dispatchReferentEmail({ name, email, accessLevel, scopes, tenantName }) {
@@ -509,11 +523,29 @@ router.patch("/admin/referents/:referentId", requireAdminRole, async (req, res) 
       [nextAccess, nextScopes, referentId, req.tenant.id]
     );
 
+    const { revokeToken } = req.body || {};
+    if (typeof revokeToken === "boolean") {
+      await client.query(
+        `UPDATE tenant_referents
+         SET access_token_revoked_at = $1,
+             updated_at = NOW()
+         WHERE id = $2 AND tenant_id = $3`,
+        [revokeToken ? new Date().toISOString() : null, referentId, req.tenant.id]
+      );
+    }
+
+    const refreshed = await client.query(
+      `SELECT id, full_name, email, role, access_level, scopes, access_token, access_token_expires_at, access_token_revoked_at, created_at
+       FROM tenant_referents
+       WHERE id = $1 AND tenant_id = $2`,
+      [referentId, req.tenant.id]
+    );
+
     await client.query("COMMIT");
 
     return res.json({
       status: "ok",
-      referent: mapReferentRow(updateRes.rows[0]),
+      referent: mapReferentRow(refreshed.rows[0] || updateRes.rows[0]),
     });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
@@ -521,6 +553,64 @@ router.patch("/admin/referents/:referentId", requireAdminRole, async (req, res) 
     return res.status(500).json({
       status: "error",
       message: "Impossible de mettre à jour le référent.",
+    });
+  } finally {
+    client.release();
+  }
+});
+
+
+router.post("/admin/referents/:referentId/rotate-token", requireAdminRole, async (req, res) => {
+  await ensureAdminSchema();
+  const { referentId } = req.params;
+  if (!UUID_REGEX.test(referentId || "")) {
+    return res.status(400).json({ status: "error", message: "Identifiant référent invalide." });
+  }
+  const rawExpiresInDays = Number(req.body?.expiresInDays);
+  const expiresAt =
+    Number.isFinite(rawExpiresInDays) && rawExpiresInDays > 0 && rawExpiresInDays <= 3650
+      ? new Date(Date.now() + rawExpiresInDays * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+
+  const plainToken = crypto.randomBytes(24).toString("hex");
+  const tokenHash = crypto.createHash("sha256").update(plainToken, "utf8").digest("hex");
+
+  const client = await db.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [
+      req.tenant.id,
+    ]);
+
+    const upd = await client.query(
+      `UPDATE tenant_referents
+       SET access_token = NULL,
+           access_token_hash = $1,
+           access_token_expires_at = $2,
+           access_token_revoked_at = NULL,
+           updated_at = NOW()
+       WHERE id = $3 AND tenant_id = $4
+       RETURNING id, full_name, email, role, access_level, scopes, access_token_expires_at, access_token_revoked_at, created_at`,
+      [tokenHash, expiresAt, referentId, req.tenant.id]
+    );
+
+    if (upd.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ status: "error", message: "Référent introuvable." });
+    }
+
+    await client.query("COMMIT");
+
+    return res.json({
+      status: "ok",
+      referent: mapReferentRow(upd.rows[0], { plainToken }),
+    });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Erreur POST /api/admin/referents/:referentId/rotate-token:", err.message);
+    return res.status(500).json({
+      status: "error",
+      message: "Impossible de renouveler le jeton référent.",
     });
   } finally {
     client.release();

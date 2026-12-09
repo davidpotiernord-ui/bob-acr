@@ -20,12 +20,19 @@ function ensureReferentAndPushSchema() {
         access_level VARCHAR(25) NOT NULL DEFAULT 'read_write',
         scopes TEXT[] NOT NULL DEFAULT ARRAY['socle_ri']::TEXT[],
         access_token VARCHAR(96),
+        access_token_hash VARCHAR(64),
+        access_token_expires_at TIMESTAMPTZ,
+        access_token_revoked_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
       ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token VARCHAR(96);
-      UPDATE tenant_referents SET access_token = encode(gen_random_bytes(24), 'hex') WHERE access_token IS NULL;
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_token ON tenant_referents (access_token);
+      ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_hash VARCHAR(64);
+      ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_expires_at TIMESTAMPTZ;
+      ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_revoked_at TIMESTAMPTZ;
+      UPDATE tenant_referents SET access_token = encode(gen_random_bytes(24), 'hex') WHERE access_token IS NULL AND access_token_hash IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_token ON tenant_referents (access_token) WHERE access_token IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_token_hash ON tenant_referents (access_token_hash) WHERE access_token_hash IS NOT NULL;
       ALTER TABLE documents ADD COLUMN IF NOT EXISTS module_code VARCHAR(40) DEFAULT 'socle_ri';
       ALTER TABLE query_logs ADD COLUMN IF NOT EXISTS module_code VARCHAR(40) DEFAULT 'socle_ri';
       ALTER TABLE query_logs ADD COLUMN IF NOT EXISTS question_topic TEXT;
@@ -72,8 +79,23 @@ async function referentTokenAuth(req, res, next) {
   const rawToken = (typeof req.headers["x-referent-token"] === "string" && req.headers["x-referent-token"].trim()) || (typeof req.query.token === "string" && req.query.token.trim()) || "";
   if (!rawToken) return res.status(401).json({ status: "error", message: "Jeton référent requis." });
   try {
-    const { rows } = await db.query("SELECT r.id, r.tenant_id, r.full_name, r.email, r.role, r.access_level, r.scopes, t.name AS tenant_name FROM tenant_referents r JOIN tenants t ON t.id = r.tenant_id WHERE r.access_token = $1 LIMIT 1", [rawToken]);
+    const tokenHash = crypto.createHash("sha256").update(rawToken, "utf8").digest("hex");
+    const { rows } = await db.query(
+      `SELECT r.id, r.tenant_id, r.full_name, r.email, r.role, r.access_level, r.scopes,
+              r.access_token_expires_at, r.access_token_revoked_at, t.name AS tenant_name
+       FROM tenant_referents r
+       JOIN tenants t ON t.id = r.tenant_id
+       WHERE r.access_token_hash = $1 OR (r.access_token_hash IS NULL AND r.access_token = $2)
+       LIMIT 1`,
+      [tokenHash, rawToken]
+    );
     if (!rows.length) return res.status(401).json({ status: "error", message: "Lien référent invalide." });
+    if (rows[0].access_token_revoked_at) {
+      return res.status(401).json({ status: "error", message: "Lien référent révoqué." });
+    }
+    if (rows[0].access_token_expires_at && new Date(rows[0].access_token_expires_at) <= new Date()) {
+      return res.status(401).json({ status: "error", message: "Lien référent expiré." });
+    }
     const row = rows[0];
     const { rows: domRows } = await db.query(
       "SELECT code FROM tenant_domains WHERE tenant_id = $1 AND active = true",
