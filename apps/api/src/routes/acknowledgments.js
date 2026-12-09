@@ -77,9 +77,9 @@ router.post('/acknowledgments', async (req, res) => {
     const docRes = await client.query(
       `SELECT id, title, module_code, version, sha256_hash, status
        FROM documents
-       WHERE id = $1
+       WHERE id = $1 AND tenant_id = $2
        LIMIT 1`,
-      [document_id]
+      [document_id, req.tenant.id]
     );
 
     if (docRes.rows.length === 0) {
@@ -92,8 +92,8 @@ router.post('/acknowledgments', async (req, res) => {
 
     if (user_id) {
       const uRes = await client.query(
-        `SELECT id, email, full_name, department FROM users WHERE id = $1 LIMIT 1`,
-        [user_id]
+        `SELECT id, email, full_name, department FROM users WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        [user_id, req.tenant.id]
       );
       if (uRes.rows.length === 0) {
         await client.query('ROLLBACK');
