@@ -161,8 +161,7 @@ router.get("/admin/overview", async (req, res) => {
     const chunksRes = await client.query(
       `SELECT COUNT(*)::int AS total_chunks
        FROM document_chunks c
-       JOIN documents d ON d.id = c.document_id
-       WHERE d.tenant_id = $1`,
+       WHERE c.tenant_id = $1`,
       [req.tenant.id]
     );
     const queriesRes = await client.query(
