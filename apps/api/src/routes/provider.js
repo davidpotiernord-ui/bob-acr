@@ -15,6 +15,20 @@ client.release();
 }
 }
 
+let providerSchemaReady = null;
+function ensureProviderSchema() {
+  if (!providerSchemaReady) {
+    providerSchemaReady = runProviderQuery(`
+      ALTER TABLE tenants
+        ADD COLUMN IF NOT EXISTS unlimited_custom_domains BOOLEAN NOT NULL DEFAULT FALSE;
+    `).catch((err) => {
+      console.error("[provider/schema]", err.message);
+      providerSchemaReady = null;
+    });
+  }
+  return providerSchemaReady;
+}
+
 
 
 function toVector1536Literal(embedding) {
@@ -103,6 +117,7 @@ return res.status(500).json({ error: "Erreur lecture supervision plateforme" });
 // 2. Statistiques agrégées par tenant (aucune identité salarié ni contenu de flux)
 router.get("/tenants", async (req, res) => {
 try {
+await ensureProviderSchema();
 const { rows } = await runProviderQuery(`
   SELECT
     t.id,
@@ -112,6 +127,9 @@ const { rows } = await runProviderQuery(`
     t.plan_tier,
     COALESCE(t.auth_mode, 'sso') AS auth_mode,
     COALESCE(t.use_shared_base, true) AS use_shared_base,
+    COALESCE(t.unlimited_custom_domains, false) AS unlimited_custom_domains,
+    COUNT(DISTINCT td.id) FILTER (WHERE td.code LIKE 'custom\_%' ESCAPE '\')::int AS custom_domains_count,
+    CASE WHEN COALESCE(t.unlimited_custom_domains, false) THEN NULL ELSE 1 END AS custom_domains_quota,
     COUNT(DISTINCT u.id)::int AS active_users_count,
     COUNT(DISTINCT d.id) FILTER (WHERE COALESCE(d.is_shared_base, false) = false AND d.status IN ('published', 'active'))::int AS private_active_docs_count,
     COUNT(q.id)::int AS queries_count,
@@ -120,6 +138,7 @@ const { rows } = await runProviderQuery(`
     ROUND(AVG(q.confidence_score)::numeric, 3) AS avg_confidence_score,
     MAX(q.created_at) AS last_query_at
   FROM tenants t
+  LEFT JOIN tenant_domains td ON td.tenant_id = t.id
   LEFT JOIN users u ON u.tenant_id = t.id AND COALESCE(u.is_active, true) = true
   LEFT JOIN documents d ON d.tenant_id = t.id
   LEFT JOIN query_logs q ON q.tenant_id = t.id
@@ -379,6 +398,37 @@ router.patch("/errors/:id/resolve", async (req, res) => {
   } catch (err) {
     console.error("[provider/errors PATCH]", err);
     return res.status(500).json({ error: "Erreur acquittement incident" });
+  }
+});
+
+
+router.patch("/tenants/:tenantId/custom-domains", async (req, res) => {
+  try {
+    await ensureProviderSchema();
+    const { tenantId } = req.params;
+    const rawFlag = req.body?.unlimitedCustomDomains ?? req.body?.unlimited_custom_domains;
+    if (typeof rawFlag !== "boolean") {
+      return res.status(400).json({ error: "Le paramètre unlimitedCustomDomains (booléen) est requis." });
+    }
+
+    const { rows } = await runProviderQuery(
+      `
+      UPDATE tenants
+      SET unlimited_custom_domains = $1
+      WHERE id = $2::uuid
+      RETURNING id, name, slug, COALESCE(unlimited_custom_domains, false) AS unlimited_custom_domains
+      `,
+      [rawFlag, tenantId]
+    );
+
+    if (!rows[0]) {
+      return res.status(404).json({ error: "Tenant introuvable." });
+    }
+
+    return res.json({ status: "ok", tenant: rows[0] });
+  } catch (err) {
+    console.error("[provider/tenants/custom-domains PATCH]", err);
+    return res.status(500).json({ error: "Erreur mise à jour quota domaines custom." });
   }
 });
 

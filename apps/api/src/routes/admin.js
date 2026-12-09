@@ -47,6 +47,9 @@ function ensureAdminSchema() {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_token_hash ON tenant_referents (access_token_hash) WHERE access_token_hash IS NOT NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_tenant_email
           ON tenant_referents (tenant_id, LOWER(email));
+
+        ALTER TABLE tenants
+          ADD COLUMN IF NOT EXISTS unlimited_custom_domains BOOLEAN NOT NULL DEFAULT FALSE;
       `)
       .catch((err) => {
         console.error("Migration auto admin schema:", err.message);
@@ -813,8 +816,40 @@ router.post("/admin/domains", requireAdminRole, async (req, res) => {
 
   const client = await db.pool.connect();
   try {
+    await ensureAdminSchema();
     await client.query("BEGIN");
     await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+
+    const quotaRes = await client.query(
+      `SELECT
+         COALESCE(t.unlimited_custom_domains, false) AS unlimited_custom_domains,
+         COUNT(td.id)::int AS custom_domains_count
+       FROM tenants t
+       LEFT JOIN tenant_domains td
+         ON td.tenant_id = t.id
+        AND td.code LIKE 'custom\_%' ESCAPE '\'
+       WHERE t.id = $1
+       GROUP BY t.id, t.unlimited_custom_domains`,
+      [tenantId]
+    );
+
+    const unlimitedCustom = Boolean(quotaRes.rows[0]?.unlimited_custom_domains);
+    const currentCustomCount = Number(quotaRes.rows[0]?.custom_domains_count || 0);
+
+    if (!unlimitedCustom && currentCustomCount >= 1) {
+      await client.query("ROLLBACK");
+      return res.status(403).json({
+        status: "error",
+        code: "custom_domain_limit_reached",
+        message:
+          "Votre offre inclut 1 domaine custom. Activez l'option domaines custom illimités depuis la console provider pour en créer davantage.",
+        quota: {
+          used: currentCustomCount,
+          limit: 1,
+          unlimited: false,
+        },
+      });
+    }
 
     const ins = await client.query(
       `INSERT INTO tenant_domains (tenant_id, code, label, description, active)
