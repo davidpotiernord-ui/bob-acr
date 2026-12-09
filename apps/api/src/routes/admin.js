@@ -149,26 +149,28 @@ router.get("/admin/overview", async (req, res) => {
       req.tenant.id,
     ]);
 
-    const [docsRes, chunksRes, queriesRes, acksRes] = await Promise.all([
-      client.query(
-        `SELECT
-           COUNT(*)::int AS total_documents,
-           COUNT(*) FILTER (WHERE status IN ('active', 'published'))::int AS published_documents,
-           COUNT(*) FILTER (WHERE requires_acknowledgment = true)::int AS mandatory_ack_documents
-         FROM documents`
-      ),
-      client.query(`SELECT COUNT(*)::int AS total_chunks FROM document_chunks`),
-      client.query(
-        `SELECT
-           COUNT(*)::int AS total_queries,
-           COUNT(*) FILTER (WHERE unanswered_flag = true OR was_escalated = true)::int AS escalated_queries,
-           ROUND(AVG(confidence_score)::numeric, 3) AS avg_confidence
-         FROM query_logs`
-      ),
-      client.query(
-        `SELECT ((SELECT COUNT(*)::int FROM acknowledgments) + (SELECT COUNT(*)::int FROM query_logs WHERE referent_acknowledged_at IS NOT NULL)) AS total_acknowledgments`
-      ),
-    ]);
+    const docsRes = await client.query(
+      `SELECT
+         COUNT(*)::int AS total_documents,
+         COUNT(*) FILTER (WHERE status IN ('active', 'published'))::int AS published_documents,
+         COUNT(*) FILTER (WHERE requires_acknowledgment = true)::int AS mandatory_ack_documents
+       FROM documents`
+    );
+    const chunksRes = await client.query(
+      `SELECT COUNT(*)::int AS total_chunks FROM document_chunks`
+    );
+    const queriesRes = await client.query(
+      `SELECT
+         COUNT(*)::int AS total_queries,
+         COUNT(*) FILTER (WHERE unanswered_flag = true OR was_escalated = true)::int AS escalated_queries,
+         ROUND(AVG(confidence_score)::numeric, 3) AS avg_confidence
+       FROM query_logs`
+    );
+    const acksRes = await client.query(
+      `SELECT
+         ((SELECT COUNT(*)::int FROM acknowledgments) +
+          (SELECT COUNT(*)::int FROM query_logs WHERE referent_acknowledged_at IS NOT NULL)) AS total_acknowledgments`
+    );
 
     await client.query("COMMIT");
 
