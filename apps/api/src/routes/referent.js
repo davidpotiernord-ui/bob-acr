@@ -75,8 +75,18 @@ async function referentTokenAuth(req, res, next) {
     const { rows } = await db.query("SELECT r.id, r.tenant_id, r.full_name, r.email, r.role, r.access_level, r.scopes, t.name AS tenant_name FROM tenant_referents r JOIN tenants t ON t.id = r.tenant_id WHERE r.access_token = $1 LIMIT 1", [rawToken]);
     if (!rows.length) return res.status(401).json({ status: "error", message: "Lien référent invalide." });
     const row = rows[0];
+    const { rows: domRows } = await db.query(
+      "SELECT code FROM tenant_domains WHERE tenant_id = $1 AND active = true",
+      [row.tenant_id]
+    ).catch(() => ({ rows: [] }));
+    const customCodes = domRows.map((d) => d.code).filter(Boolean);
+    const validScopes = Array.from(new Set([...ALLOWED_SCOPES, ...customCodes]));
     const allScopes = row.role === "admin_conformite" || row.role === "auditeur_lecture";
-    const scopes = allScopes ? ALLOWED_SCOPES : (Array.isArray(row.scopes) && row.scopes.length ? row.scopes.filter((s) => ALLOWED_SCOPES.includes(s)) : ["socle_ri"]);
+    const rawScopes = Array.isArray(row.scopes) && row.scopes.length
+      ? row.scopes.filter((s) => validScopes.includes(s))
+      : ["socle_ri"];
+    const scopes = allScopes ? validScopes : (rawScopes.length ? rawScopes : ["socle_ri"]);
+    req.validScopes = validScopes;
     req.tenant = { id: row.tenant_id, name: row.tenant_name };
     req.referent = {
       id: row.id, name: row.full_name, email: row.email, role: row.role, accessLevel: row.access_level, scopes,
@@ -96,9 +106,9 @@ router.get("/referent/me", referentTokenAuth, async (req, res) => {
     await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [req.tenant.id]);
     const scopes = req.referent.scopes;
     const [docsRes, acksRes, escsRes, pushesRes, pushResponsesRes] = await Promise.all([
-      client.query("SELECT id, title, module_code, version, status, requires_acknowledgment, created_at FROM documents WHERE COALESCE(module_code, 'socle_ri') = ANY($1::TEXT[]) ORDER BY created_at DESC", [scopes]),
-      client.query("SELECT a.id, a.document_id, COALESCE(u.full_name, u.email, a.user_id::text) AS user_identifier, u.department, a.acknowledged_at, d.title AS document_title, COALESCE(d.module_code, 'socle_ri') AS module_code FROM acknowledgments a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN documents d ON d.id = a.document_id WHERE COALESCE(d.module_code, 'socle_ri') = ANY($1::TEXT[]) ORDER BY a.acknowledged_at DESC LIMIT 200", [scopes]),
-      client.query("SELECT id, channel, COALESCE(module_code, 'socle_ri') AS module_code, question_topic, confidence_score, unanswered_flag, was_escalated, referent_answer, referent_answer_sha256, answered_by_role, answered_at, created_at FROM query_logs WHERE (unanswered_flag = true OR was_escalated = true) AND COALESCE(module_code, 'socle_ri') = ANY($1::TEXT[]) ORDER BY created_at DESC LIMIT 100", [scopes]),
+      client.query("SELECT id, title, module_code, version, status, requires_acknowledgment, created_at FROM documents WHERE tenant_id = $1 AND COALESCE(module_code, 'socle_ri') = ANY($2::TEXT[]) ORDER BY created_at DESC", [req.tenant.id, scopes]),
+      client.query("SELECT a.id, a.document_id, COALESCE(u.full_name, u.email, a.user_id::text) AS user_identifier, u.department, a.acknowledged_at, d.title AS document_title, COALESCE(d.module_code, 'socle_ri') AS module_code FROM acknowledgments a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN documents d ON d.id = a.document_id WHERE a.tenant_id = $1 AND COALESCE(d.module_code, 'socle_ri') = ANY($2::TEXT[]) ORDER BY a.acknowledged_at DESC LIMIT 200", [req.tenant.id, scopes]),
+      client.query("SELECT id, channel, COALESCE(module_code, 'socle_ri') AS module_code, question_topic, confidence_score, unanswered_flag, was_escalated, referent_answer, referent_answer_sha256, answered_by_role, answered_at, created_at FROM query_logs WHERE tenant_id = $1 AND (unanswered_flag = true OR was_escalated = true) AND COALESCE(module_code, 'socle_ri') = ANY($2::TEXT[]) ORDER BY created_at DESC LIMIT 100", [req.tenant.id, scopes]),
       client.query("SELECT p.id, p.module_code, p.push_type, p.title, p.body, p.document_id, p.options_json, p.correct_option, p.referent_name, p.created_at, COUNT(r.id)::int AS total_responses, COUNT(r.id) FILTER (WHERE r.is_correct = true)::int AS correct_responses, COUNT(r.id) FILTER (WHERE r.is_correct = false)::int AS wrong_responses FROM referent_pushes p LEFT JOIN referent_push_responses r ON r.push_id = p.id WHERE p.tenant_id = $1 AND p.module_code = ANY($2::TEXT[]) GROUP BY p.id ORDER BY p.created_at DESC LIMIT 50", [req.tenant.id, scopes]),
       client.query("SELECT r.id, r.push_id, r.user_identifier, r.selected_option, r.free_text, r.is_correct, r.sha256_proof, r.responded_at, p.title AS push_title, p.push_type, p.module_code, p.referent_name FROM referent_push_responses r JOIN referent_pushes p ON p.id = r.push_id WHERE p.tenant_id = $1 AND p.module_code = ANY($2::TEXT[]) ORDER BY r.responded_at DESC LIMIT 100", [req.tenant.id, scopes])
     ]);
@@ -121,7 +131,8 @@ router.post("/referent/pushes", referentTokenAuth, async (req, res) => {
   if (!cleanTitle || !cleanBody) {
     return res.status(400).json({ status: "error", message: "Titre et message obligatoires." });
   }
-  const scope = ALLOWED_SCOPES.includes(moduleCode) && req.referent.scopes.includes(moduleCode)
+  const allowedForPush = Array.isArray(req.validScopes) ? req.validScopes : ALLOWED_SCOPES;
+  const scope = allowedForPush.includes(moduleCode) && req.referent.scopes.includes(moduleCode)
     ? moduleCode
     : (req.referent.scopes[0] || "socle_ri");
   const type = ["acknowledgment", "quiz", "flash"].includes(pushType) ? pushType : "flash";
@@ -753,9 +764,10 @@ router.post("/referent/escalations/:id/reply", referentTokenAuth, async (req, re
            answered_at = NOW(),
            unanswered_flag = false
        WHERE id = $4
-         AND COALESCE(module_code, 'socle_ri') = ANY($5::TEXT[])
+         AND tenant_id = $5
+         AND COALESCE(module_code, 'socle_ri') = ANY($6::TEXT[])
        RETURNING id, question_topic, referent_answer, referent_answer_sha256, answered_by_role, answered_at`,
-      [answer, sha256, req.referent.role, id, req.referent.scopes]
+      [answer, sha256, req.referent.role, id, req.tenant.id, req.referent.scopes]
     );
     if (!upd.rows.length) {
       await client.query("ROLLBACK");
