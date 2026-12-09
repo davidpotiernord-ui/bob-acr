@@ -6,12 +6,58 @@ const tenantAuth = require("./middleware/tenantAuth"); const queryRoute = requir
 const acknowledgmentsRoute = require("./routes/acknowledgments"); const adminRoute = require("./routes/admin"); const referentRoute = require("./routes/referent");
 const providerAuth = require("./middleware/providerAuth");
 const providerRoute = require("./routes/provider");
-const app = express(); app.use(helmet()); app.use(cors()); app.use(express.json({ limit: "2mb" }));
+const app = express();
+if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
+app.use(helmet());
+app.use(cors());
+app.use(express.json({ limit: "2mb" }));
+
+function createRateLimiter({ windowMs, max, keyFn, message }) {
+  const buckets = new Map();
+  const timer = setInterval(() => {
+    const now = Date.now();
+    for (const [k, entry] of buckets.entries()) {
+      if (entry.resetAt <= now) buckets.delete(k);
+    }
+  }, Math.max(windowMs, 10000));
+  if (typeof timer.unref === "function") timer.unref();
+
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = keyFn ? keyFn(req) : (req.ip || "unknown");
+    let entry = buckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      buckets.set(key, entry);
+    }
+    entry.count += 1;
+    if (entry.count > max) {
+      const retryAfterSec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      res.set("Retry-After", String(retryAfterSec));
+      return res.status(429).json({ error: message || "Trop de requêtes, réessayez plus tard." });
+    }
+    return next();
+  };
+}
+
+const authRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 30,
+  keyFn: (req) => `auth:${req.ip || "unknown"}`,
+  message: "Trop de tentatives d'authentification. Réessayez dans une minute.",
+});
+
+const queryRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  keyFn: (req) => `query:${req.tenant?.id || req.ip || "unknown"}`,
+  message: "Limite de requêtes RAG atteinte. Réessayez dans une minute.",
+});
 app.get("/health", (req, res) => res.json({ status: "ok", service: "bob-api-gateway" }));
 app.get("/health/db", async (req, res) => { try { const r = await db.query("SELECT 1 AS ok, current_database() AS database"); res.json({ status: "ok", db: r.rows[0] }); } catch (err) { res.status(500).json({ status: "error", message: "Database connection failed" }); } });
-app.use("/auth", authRoute); app.use("/api", statusRoute); app.use("/api", referentRoute);
+app.use("/auth", authRateLimiter, authRoute); app.use("/api", statusRoute); app.use("/api", referentRoute);
 app.use("/api/provider", providerAuth, providerRoute);
-app.use("/api", tenantAuth, queryRoute); app.use("/api", tenantAuth, documentsRoute); app.use("/api", tenantAuth, acknowledgmentsRoute); app.use("/api", tenantAuth, tenantAuth.requireAdminRole, adminRoute);
+app.use("/api", tenantAuth, queryRateLimiter, queryRoute); app.use("/api", tenantAuth, documentsRoute); app.use("/api", tenantAuth, acknowledgmentsRoute); app.use("/api", tenantAuth, tenantAuth.requireAdminRole, adminRoute);
 app.use(async (err, req, res, next) => {
   console.error("[Express Error]", err);
   await logProviderError({
