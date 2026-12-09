@@ -35,7 +35,7 @@ async function tenantAuth(req, res, next) {
       runQuery("UPDATE tenant_api_keys SET last_used_at = NOW() WHERE id = $1", [rows[0].id]).catch(() => {});
       return next();
     }
-    if (process.env.ALLOW_LEGACY_TENANT_HEADER === "true") {
+    if (process.env.NODE_ENV !== "production" && process.env.ALLOW_LEGACY_TENANT_HEADER === "true") {
       const tid = req.headers["x-tenant-id"];
       if (typeof tid === "string" && UUID_REGEX.test(tid)) { req.tenantId = tid; req.tenant = { id: tid }; req.apiKeyRole = "admin"; return next(); }
     }

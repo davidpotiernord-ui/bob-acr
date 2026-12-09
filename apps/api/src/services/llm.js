@@ -1,4 +1,6 @@
 const MISTRAL_API_URL = 'https://api.mistral.ai/v1';
+const EMBED_TIMEOUT_MS = Number(process.env.MISTRAL_EMBED_TIMEOUT_MS) || 15000;
+const CHAT_TIMEOUT_MS = Number(process.env.MISTRAL_CHAT_TIMEOUT_MS) || 30000;
 
 function getApiKey() {
   const key = process.env.MISTRAL_API_KEY;
@@ -17,6 +19,7 @@ async function embedText(input, model = 'mistral-embed') {
       Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify({ model, input }),
+    signal: AbortSignal.timeout(EMBED_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -33,6 +36,7 @@ async function generateAnswer({
   userPrompt,
   model = 'mistral-small-latest',
   temperature = 0.2,
+  maxTokens = 900,
 }) {
   const apiKey = getApiKey();
   const response = await fetch(`${MISTRAL_API_URL}/chat/completions`, {
@@ -44,11 +48,13 @@ async function generateAnswer({
     body: JSON.stringify({
       model,
       temperature,
+      max_tokens: maxTokens,
       messages: [
         ...(systemPrompt ? [{ role: 'system', content: systemPrompt }] : []),
         { role: 'user', content: userPrompt },
       ],
     }),
+    signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
   });
 
   if (!response.ok) {
