@@ -52,9 +52,32 @@ function ensureAdminSchema() {
   return schemaReadyPromise;
 }
 
+const CUSTOM_DOMAIN_REGEX = /^custom_[a-z0-9_]{2,33}$/;
+
+function normalizeCustomDomainCode(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  const cleaned = raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!cleaned) return "";
+  const prefixed = cleaned.startsWith("custom_") ? cleaned : `custom_${cleaned}`;
+  return prefixed.slice(0, 40).replace(/_+$/, "");
+}
+
 function sanitizeScopes(rawScopes) {
   if (!Array.isArray(rawScopes)) return ["socle_ri"];
-  const filtered = [...new Set(rawScopes.filter((s) => ALLOWED_SCOPES.includes(s)))];
+  const filtered = [
+    ...new Set(
+      rawScopes
+        .filter((s) => typeof s === "string")
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => ALLOWED_SCOPES.includes(s) || CUSTOM_DOMAIN_REGEX.test(s))
+    ),
+  ];
   return filtered.length > 0 ? filtered : ["socle_ri"];
 }
 
@@ -585,6 +608,222 @@ router.get("/admin/pushes/responses", async (req, res) => {
     await client.query("ROLLBACK").catch(() => {});
     console.error("Erreur GET /admin/pushes/responses:", err.message);
     return res.status(500).json({ status: "error", message: "Erreur chargement réponses pushes admin." });
+  } finally {
+    client.release();
+  }
+});
+
+
+router.get("/admin/domains", async (req, res) => {
+  const tenantId = req.tenant && req.tenant.id;
+  if (!tenantId) return res.status(401).json({ status: "error", message: "Tenant requis." });
+
+  const client = await db.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+
+    const countsRes = await client.query(
+      `SELECT COALESCE(domain_id, LOWER(TRIM(module_code))) AS domain_code, COUNT(*)::int AS doc_count
+       FROM documents
+       WHERE status IN ('active', 'published')
+       GROUP BY 1`
+    );
+    const countMap = new Map(countsRes.rows.map((r) => [r.domain_code, r.doc_count]));
+
+    const customRes = await client.query(
+      `SELECT id, code, label, description, active, created_at
+       FROM tenant_domains
+       ORDER BY created_at ASC, code ASC`
+    );
+    await client.query("COMMIT");
+
+    const builtInDomains = ALLOWED_SCOPES.map((code) => ({
+      id: null,
+      code,
+      label: SCOPE_LABELS[code] || code,
+      description: null,
+      active: true,
+      isCustom: false,
+      documentCount: countMap.get(code) || 0,
+    }));
+
+    const customDomains = customRes.rows.map((row) => ({
+      id: row.id,
+      code: row.code,
+      label: row.label,
+      description: row.description || null,
+      active: row.active,
+      isCustom: true,
+      documentCount: countMap.get(row.code) || 0,
+      createdAt: row.created_at,
+    }));
+
+    return res.json({
+      status: "ok",
+      domains: [...builtInDomains, ...customDomains],
+      customDomains,
+    });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Erreur GET /admin/domains:", err.message);
+    return res.status(500).json({ status: "error", message: "Erreur chargement des domaines." });
+  } finally {
+    client.release();
+  }
+});
+
+router.post("/admin/domains", requireAdminRole, async (req, res) => {
+  const tenantId = req.tenant && req.tenant.id;
+  if (!tenantId) return res.status(401).json({ status: "error", message: "Tenant requis." });
+
+  const { label, code, description } = req.body || {};
+  const cleanLabel = typeof label === "string" ? label.trim() : "";
+  if (!cleanLabel || cleanLabel.length < 2 || cleanLabel.length > 120) {
+    return res.status(400).json({
+      status: "error",
+      message: "Le libellé du domaine est requis (2 à 120 caractères).",
+    });
+  }
+
+  const normalizedCode = normalizeCustomDomainCode(
+    typeof code === "string" && code.trim() ? code : cleanLabel
+  );
+  if (!CUSTOM_DOMAIN_REGEX.test(normalizedCode)) {
+    return res.status(400).json({
+      status: "error",
+      message: "Code domaine invalide (attendu : custom_[a-z0-9_]{2,33}).",
+    });
+  }
+
+  const cleanDesc =
+    typeof description === "string" && description.trim()
+      ? description.trim().slice(0, 1000)
+      : null;
+
+  const client = await db.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+
+    const ins = await client.query(
+      `INSERT INTO tenant_domains (tenant_id, code, label, description, active)
+       VALUES ($1, $2, $3, $4, true)
+       RETURNING id, code, label, description, active, created_at`,
+      [tenantId, normalizedCode, cleanLabel, cleanDesc]
+    );
+    await client.query("COMMIT");
+
+    const row = ins.rows[0];
+    return res.status(201).json({
+      status: "ok",
+      domain: {
+        id: row.id,
+        code: row.code,
+        label: row.label,
+        description: row.description,
+        active: row.active,
+        isCustom: true,
+        documentCount: 0,
+        createdAt: row.created_at,
+      },
+    });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (err.code === "23505") {
+      return res.status(409).json({
+        status: "error",
+        message: "Un domaine personnalisé avec ce code existe déjà pour cette entreprise.",
+      });
+    }
+    console.error("Erreur POST /admin/domains:", err.message);
+    return res.status(500).json({ status: "error", message: "Impossible de créer le domaine personnalisé." });
+  } finally {
+    client.release();
+  }
+});
+
+router.patch("/admin/domains/:domainId", requireAdminRole, async (req, res) => {
+  const tenantId = req.tenant && req.tenant.id;
+  if (!tenantId) return res.status(401).json({ status: "error", message: "Tenant requis." });
+
+  const { domainId } = req.params;
+  if (!UUID_REGEX.test(domainId)) {
+    return res.status(400).json({ status: "error", message: "Identifiant domaine invalide." });
+  }
+
+  const { label, description, active } = req.body || {};
+  const updates = [];
+  const params = [domainId];
+
+  if (label !== undefined) {
+    const cleanLabel = typeof label === "string" ? label.trim() : "";
+    if (!cleanLabel || cleanLabel.length < 2 || cleanLabel.length > 120) {
+      return res.status(400).json({
+        status: "error",
+        message: "Le libellé du domaine doit contenir entre 2 et 120 caractères.",
+      });
+    }
+    params.push(cleanLabel);
+    updates.push(`label = ${params.length}`);
+  }
+
+  if (description !== undefined) {
+    const cleanDesc =
+      typeof description === "string" && description.trim()
+        ? description.trim().slice(0, 1000)
+        : null;
+    params.push(cleanDesc);
+    updates.push(`description = ${params.length}`);
+  }
+
+  if (active !== undefined) {
+    if (typeof active !== "boolean") {
+      return res.status(400).json({ status: "error", message: "Le champ active doit être un booléen." });
+    }
+    params.push(active);
+    updates.push(`active = ${params.length}`);
+  }
+
+  if (updates.length === 0) {
+    return res.status(400).json({ status: "error", message: "Aucune modification fournie." });
+  }
+
+  const client = await db.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+
+    const upd = await client.query(
+      `UPDATE tenant_domains
+       SET ${updates.join(", ")}
+       WHERE id = $1
+       RETURNING id, code, label, description, active, created_at`,
+      params
+    );
+    await client.query("COMMIT");
+
+    if (upd.rowCount === 0) {
+      return res.status(404).json({ status: "error", message: "Domaine personnalisé introuvable." });
+    }
+
+    const row = upd.rows[0];
+    return res.json({
+      status: "ok",
+      domain: {
+        id: row.id,
+        code: row.code,
+        label: row.label,
+        description: row.description,
+        active: row.active,
+        isCustom: true,
+        createdAt: row.created_at,
+      },
+    });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Erreur PATCH /admin/domains/:domainId:", err.message);
+    return res.status(500).json({ status: "error", message: "Impossible de mettre à jour le domaine." });
   } finally {
     client.release();
   }
