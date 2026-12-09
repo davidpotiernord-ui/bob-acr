@@ -511,8 +511,8 @@ router.post("/widget/pushes/:pushId/respond", async (req, res) => {
       let resolvedUserId = UUID_REGEX.test(actor) ? actor : null;
       if (!resolvedUserId) {
         const uRes = await client.query(
-          `SELECT id FROM users WHERE LOWER(email) = $1 LIMIT 1`,
-          [actor]
+          `SELECT id FROM users WHERE LOWER(email) = $1 AND tenant_id = $2 LIMIT 1`,
+          [actor, tenant.id]
         ).catch(() => ({ rows: [] }));
         resolvedUserId = uRes.rows[0]?.id || null;
       }
