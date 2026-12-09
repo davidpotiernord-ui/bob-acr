@@ -146,9 +146,9 @@ router.post("/query", async (req, res) => {
 
     const params = [vectorLiteral];
     let moduleFilter = "";
-    if (module_code && typeof module_code === "string") {
-      params.push(module_code.trim());
-      moduleFilter = `AND dc.module_code = $${params.length}`;
+    if (requestedDomain) {
+      params.push(requestedDomain);
+      moduleFilter = `AND COALESCE(dc.domain_id, dc.module_code) = ${params.length}`;
     }
 
     const chunksRes = await client.query(
@@ -156,6 +156,7 @@ router.post("/query", async (req, res) => {
          dc.id,
          dc.document_id,
          dc.module_code,
+         dc.domain_id,
          dc.chunk_index,
          dc.page_number,
          dc.content,

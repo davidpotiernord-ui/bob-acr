@@ -34,7 +34,58 @@ if (audList.length > 0 && !audList.includes(tenant.sso_client_id)) {
   return res.status(401).json({ error: "Audience OIDC invalide" });
 }
 const subjectId = String(claims.sub || "").trim(); const email = String(claims.email || claims.preferred_username || claims.upn || "").trim().toLowerCase(); const fullName = String(claims.name || ((claims.given_name || "") + " " + (claims.family_name || ""))).trim() || email; if (!subjectId || !email.includes("@")) return res.status(401).json({ error: "Identité SSO incomplète" }); const domain = email.split("@")[1]; if (Array.isArray(tenant.allowed_email_domains) && tenant.allowed_email_domains.length > 0 && !tenant.allowed_email_domains.includes(domain)) { return res.status(403).json({ error: "Domaine email non autorisé" }); } const { rows: uRows } = await db.query("INSERT INTO users (tenant_id, sso_subject_id, email, full_name, auth_provider, is_active, last_login_at) VALUES ($1, $2, $3, $4, 'sso', TRUE, NOW()) ON CONFLICT (tenant_id, sso_subject_id) DO UPDATE SET email = EXCLUDED.email, full_name = COALESCE(NULLIF(EXCLUDED.full_name, ''), users.full_name), last_login_at = NOW() RETURNING id, email, full_name, role, is_active", [tenant.id, subjectId, email, fullName]); const user = uRows[0]; if (!user || !user.is_active) return res.status(403).json({ error: "Compte désactivé" }); const session = await createUserSession({ tenantId: tenant.id, userId: user.id, authMethod: "sso" }); const targetUrl = new URL(stateData.redirectUri || getDefaultRedirectUrl()); targetUrl.hash = "bob_token=" + encodeURIComponent(session.token); return res.redirect(targetUrl.toString()); } catch (err) { console.error("Erreur GET /auth/sso/callback:", err); return res.status(500).json({ error: "Erreur retour SSO" }); } });
-router.get("/me", tenantAuth, (req, res) => res.json({ tenant: req.tenant, authType: req.authType, role: req.apiKeyRole, user: req.user || null }));
+router.get("/me", tenantAuth, async (req, res) => {
+  const client = await db.pool.connect();
+  try {
+    const tenantId = req.tenantId || req.tenant?.id;
+    const userId = req.userId || req.user?.id;
+    if (!tenantId) {
+      return res.status(401).json({ error: "Contexte tenant manquant" });
+    }
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+
+    let userRow = req.user || null;
+    if (userId) {
+      const { rows } = await client.query(
+        "SELECT id, tenant_id, email, full_name, role, auth_provider, is_active, last_login_at FROM users WHERE id = $1 LIMIT 1",
+        [userId]
+      );
+      if (!rows[0] || !rows[0].is_active) {
+        await client.query("ROLLBACK");
+        return res.status(401).json({ error: "Utilisateur inactif ou introuvable" });
+      }
+      userRow = {
+        id: rows[0].id,
+        email: rows[0].email,
+        fullName: rows[0].full_name,
+        role: rows[0].role,
+        tenantId: rows[0].tenant_id,
+        authProvider: rows[0].auth_provider,
+        lastLoginAt: rows[0].last_login_at
+      };
+    }
+
+    const { rows: customDomains } = await client.query(
+      "SELECT id, code, label, description, active FROM tenant_domains WHERE active = true ORDER BY code"
+    ).catch(() => ({ rows: [] }));
+
+    await client.query("COMMIT");
+    return res.json({
+      tenant: req.tenant,
+      authType: req.authType,
+      role: req.apiKeyRole,
+      user: userRow,
+      customDomains
+    });
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Erreur GET /auth/me:", err);
+    return res.status(500).json({ error: "Erreur lecture profil session" });
+  } finally {
+    client.release();
+  }
+});
 router.post("/logout", async (req, res) => { const h = req.headers.authorization || ""; const tok = h.startsWith("Bearer ") ? h.slice(7).trim() : ""; if (tok.startsWith("bob" + "_sess_")) await db.query("UPDATE user_sessions SET revoked_at = NOW() WHERE token_hash = $1", [sha256(tok)]).catch(() => {}); res.json({ status: "ok" }); });
 
 router.get("/tenant-config", tenantAuth, async (req, res) => {

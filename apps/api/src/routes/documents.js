@@ -181,16 +181,18 @@ router.post('/documents', async (req, res) => {
            tenant_id,
            is_shared_base,
            module_code,
+           domain_id,
            chunk_index,
            content,
            page_number,
            embedding
          )
-         VALUES ($1, $2, false, $3, $4, $5, $6, $7::vector(1536))`,
+         VALUES ($1, $2, false, $3, $4, $5, $6, $7, $8::vector(1536))`,
         [
           createdDoc.id,
           req.tenant.id,
           cleanModule,
+          cleanDomain,
           chunk.index,
           chunk.content,
           chunk.index + 1,
