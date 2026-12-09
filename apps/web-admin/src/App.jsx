@@ -23,7 +23,7 @@ import {
   ReferentTabContent,
 } from './ReferentWorkspace';
 
-const rawApiUrl = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || import.meta.env.VITE_BOB_API_URL || 'https://bob-acr-api.osc-fr1.scalingo.io');
+const rawApiUrl = import.meta.env.VITE_API_URL || import.meta.env.VITE_BOB_API_URL || 'https://bob-acr-api.osc-fr1.scalingo.io';
 const API_BASE = rawApiUrl.replace(/\/+$/, "").endsWith("/api") ? rawApiUrl.replace(/\/+$/, "") : `${rawApiUrl.replace(/\/+$/, "")}/api`;
 const DEMO_TENANT_ID = '11111111-1111-1111-1111-111111111111';
 
