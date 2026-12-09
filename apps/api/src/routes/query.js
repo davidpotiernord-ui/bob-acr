@@ -136,19 +136,38 @@ router.post("/query", async (req, res) => {
     }
 
     const cleanQuestion = question.trim();
-    const rawEmbedding = await embedText(cleanQuestion);
-    const vectorLiteral = toVector1536Literal(rawEmbedding);
+    const cleanDomain =
+      typeof module_code === "string" && module_code.trim()
+        ? module_code.trim().slice(0, 50)
+        : null;
 
     await client.query("BEGIN");
     await client.query(`SELECT set_config('app.current_tenant_id', $1, true)`, [
       req.tenant.id,
     ]);
 
+    if (cleanDomain && cleanDomain.startsWith("custom_")) {
+      const domRes = await client.query(
+        "SELECT code FROM tenant_domains WHERE tenant_id = $1 AND code = $2 AND active = true LIMIT 1",
+        [req.tenant.id, cleanDomain]
+      );
+      if (domRes.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({
+          status: "error",
+          message: "Domaine personnalise inconnu ou inactif pour ce tenant.",
+        });
+      }
+    }
+
+    const rawEmbedding = await embedText(cleanQuestion);
+    const vectorLiteral = toVector1536Literal(rawEmbedding);
+
     const params = [vectorLiteral];
     let moduleFilter = "";
-    if (requestedDomain) {
-      params.push(requestedDomain);
-      moduleFilter = `AND COALESCE(dc.domain_id, dc.module_code) = ${params.length}`;
+    if (cleanDomain) {
+      params.push(cleanDomain);
+      moduleFilter = `AND COALESCE(dc.domain_id, dc.module_code) = $${params.length}`;
     }
 
     const chunksRes = await client.query(
