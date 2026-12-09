@@ -154,22 +154,31 @@ router.get("/admin/overview", async (req, res) => {
          COUNT(*)::int AS total_documents,
          COUNT(*) FILTER (WHERE status IN ('active', 'published'))::int AS published_documents,
          COUNT(*) FILTER (WHERE requires_acknowledgment = true)::int AS mandatory_ack_documents
-       FROM documents`
+       FROM documents
+       WHERE tenant_id = $1`,
+      [req.tenant.id]
     );
     const chunksRes = await client.query(
-      `SELECT COUNT(*)::int AS total_chunks FROM document_chunks`
+      `SELECT COUNT(*)::int AS total_chunks
+       FROM document_chunks c
+       JOIN documents d ON d.id = c.document_id
+       WHERE d.tenant_id = $1`,
+      [req.tenant.id]
     );
     const queriesRes = await client.query(
       `SELECT
          COUNT(*)::int AS total_queries,
          COUNT(*) FILTER (WHERE unanswered_flag = true OR was_escalated = true)::int AS escalated_queries,
          ROUND(AVG(confidence_score)::numeric, 3) AS avg_confidence
-       FROM query_logs`
+       FROM query_logs
+       WHERE tenant_id = $1`,
+      [req.tenant.id]
     );
     const acksRes = await client.query(
       `SELECT
-         ((SELECT COUNT(*)::int FROM acknowledgments) +
-          (SELECT COUNT(*)::int FROM query_logs WHERE referent_acknowledged_at IS NOT NULL)) AS total_acknowledgments`
+         ((SELECT COUNT(*)::int FROM acknowledgments WHERE tenant_id = $1) +
+          (SELECT COUNT(*)::int FROM query_logs WHERE tenant_id = $1 AND referent_acknowledged_at IS NOT NULL)) AS total_acknowledgments`,
+      [req.tenant.id]
     );
 
     await client.query("COMMIT");
@@ -222,9 +231,10 @@ router.get("/admin/escalations", async (req, res) => {
          referent_acknowledged_at,
          created_at
        FROM query_logs
-       WHERE unanswered_flag = true OR was_escalated = true
+       WHERE tenant_id = $1 AND (unanswered_flag = true OR was_escalated = true)
        ORDER BY created_at DESC
-       LIMIT 50`
+       LIMIT 50`,
+      [req.tenant.id]
     );
 
     await client.query("COMMIT");
@@ -628,15 +638,18 @@ router.get("/admin/domains", async (req, res) => {
     const countsRes = await client.query(
       `SELECT COALESCE(domain_id, LOWER(TRIM(module_code))) AS domain_code, COUNT(*)::int AS doc_count
        FROM documents
-       WHERE status IN ('active', 'published')
-       GROUP BY 1`
+       WHERE tenant_id = $1 AND status IN ('active', 'published')
+       GROUP BY 1`,
+      [tenantId]
     );
     const countMap = new Map(countsRes.rows.map((r) => [r.domain_code, r.doc_count]));
 
     const customRes = await client.query(
       `SELECT id, code, label, description, active, created_at
        FROM tenant_domains
-       ORDER BY created_at ASC, code ASC`
+       WHERE tenant_id = $1
+       ORDER BY created_at ASC, code ASC`,
+      [tenantId]
     );
     await client.query("COMMIT");
 

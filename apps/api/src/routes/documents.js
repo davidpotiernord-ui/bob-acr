@@ -66,8 +66,10 @@ router.get('/documents', async (req, res) => {
          COUNT(c.id)::int AS chunk_count
        FROM documents d
        LEFT JOIN document_chunks c ON c.document_id = d.id
+       WHERE d.tenant_id = $1
        GROUP BY d.id
-       ORDER BY d.created_at DESC`
+       ORDER BY d.created_at DESC`,
+      [req.tenant.id]
     );
 
     await client.query('COMMIT');
