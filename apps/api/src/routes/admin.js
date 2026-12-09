@@ -754,7 +754,7 @@ router.patch("/admin/domains/:domainId", requireAdminRole, async (req, res) => {
 
   const { label, description, active } = req.body || {};
   const updates = [];
-  const params = [domainId];
+  const params = [domainId, tenantId];
 
   if (label !== undefined) {
     const cleanLabel = typeof label === "string" ? label.trim() : "";
@@ -765,7 +765,7 @@ router.patch("/admin/domains/:domainId", requireAdminRole, async (req, res) => {
       });
     }
     params.push(cleanLabel);
-    updates.push(`label = ${params.length}`);
+    updates.push(`label = $${params.length}`);
   }
 
   if (description !== undefined) {
@@ -774,7 +774,7 @@ router.patch("/admin/domains/:domainId", requireAdminRole, async (req, res) => {
         ? description.trim().slice(0, 1000)
         : null;
     params.push(cleanDesc);
-    updates.push(`description = ${params.length}`);
+    updates.push(`description = $${params.length}`);
   }
 
   if (active !== undefined) {
@@ -782,7 +782,7 @@ router.patch("/admin/domains/:domainId", requireAdminRole, async (req, res) => {
       return res.status(400).json({ status: "error", message: "Le champ active doit être un booléen." });
     }
     params.push(active);
-    updates.push(`active = ${params.length}`);
+    updates.push(`active = $${params.length}`);
   }
 
   if (updates.length === 0) {
@@ -797,7 +797,7 @@ router.patch("/admin/domains/:domainId", requireAdminRole, async (req, res) => {
     const upd = await client.query(
       `UPDATE tenant_domains
        SET ${updates.join(", ")}
-       WHERE id = $1
+       WHERE id = $1 AND tenant_id = $2
        RETURNING id, code, label, description, active, created_at`,
       params
     );

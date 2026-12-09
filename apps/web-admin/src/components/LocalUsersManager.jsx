@@ -24,7 +24,7 @@ export default function LocalUsersManager({ apiOrigin, getAuthHeaders, authMode 
       const res = await fetch(`${apiOrigin}/auth/local-users`, {
         headers: getAuthHeaders(),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setUsers(Array.isArray(data.users) ? data.users : []);
     } catch (err) {
@@ -54,7 +54,7 @@ export default function LocalUsersManager({ apiOrigin, getAuthHeaders, authMode 
           password,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setEmail("");
       setFullName("");
@@ -78,7 +78,7 @@ export default function LocalUsersManager({ apiOrigin, getAuthHeaders, authMode 
         headers: getAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ is_active: !user.is_active }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setUsers((prev) => prev.map((u) => (u.id === user.id ? data.user : u)));
       setFeedback(
@@ -100,7 +100,7 @@ export default function LocalUsersManager({ apiOrigin, getAuthHeaders, authMode 
         headers: getAuthHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ password: newPassword }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setResetUserId(null);
       setNewPassword("");

@@ -42,12 +42,27 @@ export const DEFAULT_REFERENTS = [
   },
 ];
 
-export function getScopeLabel(code) {
-  return PERIMETERS.find((p) => p.code === code)?.label || code || 'Non classé';
+export function buildEffectivePerimeters(customDomains = []) {
+  const activeCustom = (Array.isArray(customDomains) ? customDomains : [])
+    .filter((d) => d && d.active !== false && d.code)
+    .map((d) => ({
+      code: d.code,
+      label: d.label || d.code,
+      short: d.label || d.code,
+      isCustom: true,
+    }));
+  const existingCodes = new Set(PERIMETERS.map((p) => p.code));
+  return [...PERIMETERS, ...activeCustom.filter((c) => !existingCodes.has(c.code))];
 }
 
-export function getScopeShort(code) {
-  return PERIMETERS.find((p) => p.code === code)?.short || code || 'Général';
+export function getScopeLabel(code, customDomains = []) {
+  const list = buildEffectivePerimeters(customDomains);
+  return list.find((p) => p.code === code)?.label || code || 'Non classé';
+}
+
+export function getScopeShort(code, customDomains = []) {
+  const list = buildEffectivePerimeters(customDomains);
+  return list.find((p) => p.code === code)?.short || code || 'Général';
 }
 
 export function useReferentGovernance({
@@ -56,6 +71,7 @@ export function useReferentGovernance({
   escalations,
   apiBase,
   getAuthHeaders,
+  customDomains = [],
 }) {
   const [referents, setReferents] = useState(DEFAULT_REFERENTS);
   const [activeReferentId, setActiveReferentId] = useState('ref-3');
@@ -65,6 +81,7 @@ export function useReferentGovernance({
   const [newRefName, setNewRefName] = useState('');
   const [newRefEmail, setNewRefEmail] = useState('');
   const [newRefAccess, setNewRefAccess] = useState('read_write');
+  const effectivePerimeters = buildEffectivePerimeters(customDomains);
   const [newRefScopes, setNewRefScopes] = useState(['socle_ri']);
   const [sendConfirmationMail, setSendConfirmationMail] = useState(true);
   const [mailSending, setMailSending] = useState(false);
@@ -99,7 +116,7 @@ export function useReferentGovernance({
     (activeReferent.accessLevel ? activeReferent.accessLevel === 'read_write' : roleMeta.canWrite) &&
     roleMeta.canWrite;
   const allowedScopes = roleMeta.allScopes
-    ? PERIMETERS.map((p) => p.code)
+    ? effectivePerimeters.map((p) => p.code)
     : activeReferent.scopes || [];
 
   const isScopeVisible = (code) => {
@@ -113,7 +130,7 @@ export function useReferentGovernance({
   const filteredAcknowledgments = (acknowledgments || []).filter((a) => isScopeVisible(a.module_code));
   const filteredEscalations = (escalations || []).filter((e) => isScopeVisible(e.module_code));
 
-  const perimeterKpis = PERIMETERS.filter((p) =>
+  const perimeterKpis = effectivePerimeters.filter((p) =>
     roleMeta.allScopes ? true : allowedScopes.includes(p.code)
   ).map((p) => {
     const docs = (documents || []).filter((d) => (d.module_code || 'socle_ri') === p.code);
@@ -284,6 +301,7 @@ export function useReferentGovernance({
   };
 
   return {
+    customDomains,
     referents,
     loadReferents,
     activeReferent,
@@ -320,6 +338,7 @@ export function useReferentGovernance({
 }
 
 export function ScopeToolbar({ gov }) {
+  const effectivePerimeters = buildEffectivePerimeters(gov?.customDomains);
   return (
     <div className="bg-indigo-950 text-indigo-50 px-6 py-2.5 text-xs flex flex-wrap items-center justify-between gap-3 border-b border-indigo-900">
       <div className="flex flex-wrap items-center gap-3">
@@ -362,7 +381,7 @@ export function ScopeToolbar({ gov }) {
           <option value="all">
             {gov.roleMeta.allScopes ? 'Tous les périmètres' : 'Mes périmètres assignés'}
           </option>
-          {PERIMETERS.filter((p) =>
+          {effectivePerimeters.filter((p) =>
             gov.roleMeta.allScopes ? true : gov.allowedScopes.includes(p.code)
           ).map((p) => (
             <option key={p.code} value={p.code}>
@@ -440,6 +459,7 @@ export function ReferentTabContent({
   replySaving,
   handleReplyEscalation,
 }) {
+  const effectivePerimeters = buildEffectivePerimeters(gov?.customDomains);
   return (
     <div className="space-y-6">
       <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 shadow-sm">
@@ -588,7 +608,7 @@ export function ReferentTabContent({
                 Est autorisée dans le(s) périmètre(s) suivant(s) :
               </div>
               <div className="flex flex-wrap gap-3">
-                {PERIMETERS.map((p) => {
+                {effectivePerimeters.map((p) => {
                   const checked = gov.newRefScopes.includes(p.code);
                   return (
                     <label
@@ -693,7 +713,7 @@ export function ReferentTabContent({
 
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[11px] text-slate-500 mr-1">Périmètres :</span>
-                  {PERIMETERS.map((p) => {
+                  {effectivePerimeters.map((p) => {
                     const active = rMeta.allScopes || ref.scopes.includes(p.code);
                     return (
                       <label

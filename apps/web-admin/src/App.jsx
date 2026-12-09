@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import DedicatedReferentPortal from "./DedicatedReferentPortal";
 import LocalUsersManager from "./components/LocalUsersManager";
+import CustomDomainsManager, { buildDomainCatalog } from "./components/CustomDomainsManager";
 import {
   ShieldCheck,
   FileText,
@@ -22,7 +23,8 @@ import {
   ReferentTabContent,
 } from './ReferentWorkspace';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'https://bob-acr-api.osc-fr1.scalingo.io/api';
+const rawApiUrl = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_URL || import.meta.env.VITE_BOB_API_URL || 'https://bob-acr-api.osc-fr1.scalingo.io');
+const API_BASE = rawApiUrl.replace(/\/+$/, "").endsWith("/api") ? rawApiUrl.replace(/\/+$/, "") : `${rawApiUrl.replace(/\/+$/, "")}/api`;
 const DEMO_TENANT_ID = '11111111-1111-1111-1111-111111111111';
 
 const API_ORIGIN = API_BASE.replace(/\/api\/?$/, "");
@@ -510,6 +512,8 @@ export default function App() {
   const [tab, setTab] = useState('referent');
   const [useSharedBase, setUseSharedBase] = useState(true);
   const [authMode, setAuthMode] = useState('local_email');
+  const [customDomains, setCustomDomains] = useState([]);
+  const domainCatalog = buildDomainCatalog(customDomains);
   const [ssoProvider, setSsoProvider] = useState('microsoft_entra');
   const [ssoIssuerUrl, setSsoIssuerUrl] = useState('');
   const [ssoClientId, setSsoClientId] = useState('');
@@ -596,7 +600,7 @@ export default function App() {
   const [content, setContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const gov = useReferentGovernance({ documents, acknowledgments, escalations, apiBase: API_BASE, getAuthHeaders });
+  const gov = useReferentGovernance({ documents, acknowledgments, escalations, apiBase: API_BASE, getAuthHeaders, customDomains });
 
   const fetchAll = async () => {
     setLoading(true);
@@ -646,6 +650,7 @@ export default function App() {
       if (!res.ok) return null;
       const data = await res.json();
       if (data.tenant?.authMode) setAuthMode(data.tenant.authMode);
+      if (Array.isArray(data.customDomains)) setCustomDomains(data.customDomains);
       if (data.user) {
         setSessionUser(data.user);
         setStoredSessionUser(data.user);
@@ -1322,11 +1327,7 @@ export default function App() {
                       onChange={(e) => setModuleCode(e.target.value)}
                       className="border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                     >
-                      <option value="socle_ri">socle_ri — Règlement Intérieur</option>
-                      <option value="rgpd">rgpd — Protection des données</option>
-                      <option value="sapin_ii">sapin_ii — Anti-corruption</option>
-                      <option value="cyber">cyber — Sécurité SI</option>
-                      <option value="lcb_ft">lcb_ft — Conformité financière</option>
+                      {domainCatalog.map((d) => (<option key={d.code} value={d.code}>{d.code} — {d.label}{d.isCustom ? " (custom)" : ""}</option>))}
                     </select>
                     <input
                       type="text"
@@ -1635,6 +1636,7 @@ export default function App() {
               </form>
             </div>
             <LocalUsersManager apiOrigin={API_ORIGIN} getAuthHeaders={getAuthHeaders} authMode={authMode} />
+            <CustomDomainsManager apiOrigin={API_ORIGIN} getAuthHeaders={getAuthHeaders} customDomains={customDomains} onDomainsChange={setCustomDomains} />
             </div>
           )}
         </main>
