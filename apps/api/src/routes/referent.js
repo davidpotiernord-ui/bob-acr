@@ -225,7 +225,10 @@ router.get("/widget/pushes/pending", async (req, res) => {
   const tenant = await resolveWidgetTenant(req);
   if (!tenant) return res.status(401).json({ unreadCount: 0, pushes: [] });
 
-  const userEmail = String(req.query.user || "salarie.demo@atelier-sud.fr").trim().toLowerCase();
+  const userEmail = String(req.query.user || "").trim().toLowerCase();
+  if (!userEmail) {
+    return res.status(400).json({ status: "error", message: "Paramètre user requis.", unreadCount: 0, pushes: [] });
+  }
   const client = await db.pool.connect();
   try {
     await client.query("BEGIN");

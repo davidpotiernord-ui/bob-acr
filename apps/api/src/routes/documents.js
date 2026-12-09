@@ -91,6 +91,9 @@ router.get('/documents', async (req, res) => {
 });
 
 router.post('/documents', async (req, res) => {
+  if (req.apiKeyRole !== 'admin') {
+    return res.status(403).json({ status: 'error', message: 'Droits administrateur requis pour publier un document.' });
+  }
   const client = await db.pool.connect();
   try {
     const {
@@ -133,6 +136,12 @@ router.post('/documents', async (req, res) => {
     const cleanVersion = String(version).trim().slice(0, 50) || '1.0';
     const cleanStatus = ['draft', 'published', 'archived'].includes(status) ? status : 'published';
     const cleanContent = content.trim();
+    if (cleanContent.length > 150000) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Le contenu du document dépasse la limite autorisée (150000 caractères).',
+      });
+    }
 
     const sha256Hash = crypto.createHash('sha256').update(cleanContent, 'utf8').digest('hex');
     const chunks = chunkText(cleanContent);
