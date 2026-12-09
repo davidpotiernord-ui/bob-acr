@@ -255,7 +255,7 @@ router.get("/admin/escalations", async (req, res) => {
   }
 });
 
-router.post("/admin/escalations/:queryId/reply", async (req, res) => {
+router.post("/admin/escalations/:queryId/reply", requireAdminRole, async (req, res) => {
   await ensureAdminSchema();
   const client = await db.pool.connect();
   try {
@@ -276,6 +276,12 @@ router.post("/admin/escalations/:queryId/reply", async (req, res) => {
     }
 
     const cleanAnswer = rawAnswer.trim();
+    if (cleanAnswer.length > 10000) {
+      return res.status(400).json({
+        status: "error",
+        message: 'Field "answer" must not exceed 10000 characters',
+      });
+    }
     const authorLabel =
       typeof rawAuthor === "string" && rawAuthor.trim()
         ? rawAuthor.trim().slice(0, 100)
