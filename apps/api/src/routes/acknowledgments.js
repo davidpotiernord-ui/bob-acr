@@ -27,7 +27,9 @@ router.get('/acknowledgments', async (req, res) => {
        FROM acknowledgments a
        JOIN documents d ON d.id = a.document_id
        JOIN users u ON u.id = a.user_id
-       ORDER BY a.acknowledged_at DESC`
+       WHERE a.tenant_id = $1 AND d.tenant_id = $1 AND u.tenant_id = $1
+       ORDER BY a.acknowledged_at DESC`,
+      [req.tenant.id]
     );
 
     await client.query('COMMIT');
