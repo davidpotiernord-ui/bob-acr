@@ -204,8 +204,8 @@ async function resolveWidgetTenant(req) {
       ).catch(() => ({ rows: [] }));
       if (kRes.rows[0]) return kRes.rows[0];
       const tRes = await db.query(
-        "SELECT id, name FROM tenants WHERE api_key_hash = $1 OR id::text = $2 LIMIT 1",
-        [hash, bearer]
+        "SELECT id, name FROM tenants WHERE api_key_hash = $1 LIMIT 1",
+        [hash]
       ).catch(() => ({ rows: [] }));
       if (tRes.rows[0]) return tRes.rows[0];
     }
@@ -278,7 +278,10 @@ router.post("/widget/pushes/:pushId/respond", async (req, res) => {
     acknowledgeDocument = true,
   } = req.body || {};
 
-  const actor = String(userIdentifier || "salarie.demo@atelier-sud.fr").trim().toLowerCase();
+  const actor = String(userIdentifier || "").trim().toLowerCase();
+  if (!actor) {
+    return res.status(400).json({ status: "error", message: "Identifiant utilisateur (userIdentifier) requis." });
+  }
   const chosen = typeof selectedOption === "string" && selectedOption.trim() ? selectedOption.trim() : null;
   const note = typeof freeText === "string" && freeText.trim() ? freeText.trim() : null;
   const shouldAcknowledge = Boolean(acknowledgeDocument);
@@ -587,7 +590,10 @@ router.post("/widget/pushes/:pushId/escalate", async (req, res) => {
   }
 
   const { userIdentifier, selectedOption, message } = req.body || {};
-  const actor = String(userIdentifier || "salarie.demo@atelier-sud.fr").trim().toLowerCase();
+  const actor = String(userIdentifier || "").trim().toLowerCase();
+  if (!actor) {
+    return res.status(400).json({ status: "error", message: "Identifiant utilisateur (userIdentifier) requis." });
+  }
   const wrongChoice = typeof selectedOption === "string" && selectedOption.trim() ? selectedOption.trim() : null;
   const customNote = typeof message === "string" && message.trim() ? message.trim() : null;
 
