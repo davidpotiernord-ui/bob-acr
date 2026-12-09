@@ -53,9 +53,16 @@ const queryRateLimiter = createRateLimiter({
   keyFn: (req) => `query:${req.tenant?.id || req.ip || "unknown"}`,
   message: "Limite de requêtes RAG atteinte. Réessayez dans une minute.",
 });
+
+const referentRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 60,
+  keyFn: (req) => `referent:${req.ip || "unknown"}`,
+  message: "Trop de requêtes sur l'espace référent/widget. Réessayez dans une minute.",
+});
 app.get("/health", (req, res) => res.json({ status: "ok", service: "bob-api-gateway" }));
 app.get("/health/db", async (req, res) => { try { const r = await db.query("SELECT 1 AS ok, current_database() AS database"); res.json({ status: "ok", db: r.rows[0] }); } catch (err) { res.status(500).json({ status: "error", message: "Database connection failed" }); } });
-app.use("/auth", authRateLimiter, authRoute); app.use("/api", statusRoute); app.use("/api", referentRoute);
+app.use("/auth", authRateLimiter, authRoute); app.use("/api", statusRoute); app.use("/api", referentRateLimiter, referentRoute);
 app.use("/api/provider", providerAuth, providerRoute);
 app.use("/api", tenantAuth, queryRateLimiter, queryRoute); app.use("/api", tenantAuth, documentsRoute); app.use("/api", tenantAuth, acknowledgmentsRoute); app.use("/api", tenantAuth, tenantAuth.requireAdminRole, adminRoute);
 app.use(async (err, req, res, next) => {
