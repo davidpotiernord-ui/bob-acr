@@ -67,7 +67,8 @@ router.get("/me", tenantAuth, async (req, res) => {
     }
 
     const { rows: customDomains } = await client.query(
-      "SELECT id, code, label, description, active FROM tenant_domains WHERE active = true ORDER BY code"
+      "SELECT id, code, label, description, active FROM tenant_domains WHERE tenant_id = $1 AND active = true ORDER BY code",
+      [req.tenant.id]
     ).catch(() => ({ rows: [] }));
 
     await client.query("COMMIT");

@@ -114,6 +114,20 @@ router.post('/documents', async (req, res) => {
 
     const cleanTitle = title.trim().slice(0, 255);
     const cleanModule = module_code.trim().slice(0, 50);
+    const cleanDomain = cleanModule.startsWith('custom_') ? cleanModule : null;
+
+    if (cleanModule.startsWith('custom_')) {
+      const domRes = await client.query(
+        'SELECT code FROM tenant_domains WHERE tenant_id = $1 AND code = $2 AND active = true LIMIT 1',
+        [req.tenant.id, cleanModule]
+      );
+      if (domRes.rowCount === 0) {
+        return res.status(400).json({
+          status: 'error',
+          message: 'Unknown or inactive custom domain for this tenant',
+        });
+      }
+    }
     const cleanVersion = String(version).trim().slice(0, 50) || '1.0';
     const cleanStatus = ['draft', 'published', 'archived'].includes(status) ? status : 'published';
     const cleanContent = content.trim();
