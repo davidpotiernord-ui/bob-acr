@@ -227,6 +227,7 @@ for (let i = 0; i < chunks.length; i += 1) {
 }
 
 await client.query("BEGIN");
+await client.query("SELECT set_config('app.current_tenant_id', '', true), set_config('app.provider_mode', 'on', true)");
 
 const { rows } = await client.query(
   `
