@@ -94,3 +94,26 @@ document.getElementById("search-input").addEventListener("input", renderTenants)
 document.getElementById("plan-filter").addEventListener("change", renderTenants);
 document.getElementById("sort-select").addEventListener("change", renderTenants);
 loadStats(false);
+
+document.getElementById("tenants-tbody").addEventListener("click", async (e) => {
+  const btn = e.target.closest(".btn-unlimited");
+  if (!btn) return;
+  const tenantId = btn.dataset.tenantId;
+  const nextVal = btn.dataset.next === "true";
+  const token = tokenInput.value.trim();
+  if (!token) { alert("Renseignez d'abord le Token Provider en haut à droite."); return; }
+  btn.disabled = true;
+  btn.textContent = "Mise à jour...";
+  try {
+    const res = await fetch("/api/provider/tenants/" + encodeURIComponent(tenantId) + "/custom-domains", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({ unlimitedCustomDomains: nextVal })
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    await loadStats(true);
+  } catch (err) {
+    alert("Erreur lors de la mise à jour du quota : " + err.message);
+    btn.disabled = false;
+  }
+});

@@ -434,6 +434,7 @@ router.patch("/tenants/:tenantId/custom-domains", async (req, res) => {
     if (!rows[0]) {
       return res.status(404).json({ error: "Tenant introuvable." });
     }
+    providerStatsCache.expiresAt = 0;
 
     return res.json({ status: "ok", tenant: rows[0] });
   } catch (err) {
