@@ -225,7 +225,7 @@
         return "<div><div class="domain-meta"><div class="domain-left"><span class="domain-label">" + esc(d.domain_label) + "</span><span class="tag " + (d.is_custom ? "tag-custom" : "tag-std") + "">" + (d.is_custom ? "Custom" : "Standard") + "</span><span class="muted">" + d.clients_using_domain + " client(s)</span></div><div><strong>" + Number(d.total_queries).toLocaleString("fr-FR") + " req.</strong> <span class="muted">(" + d.queries_30d + " / 30j · " + d.unanswered_rate_pct + " % sans rép.)</span></div></div><div class="progress-track"><div class="progress-fill" style="width:" + pct + "%;background:" + (d.is_custom ? "#8b5cf6" : "#2563eb") + ""></div></div></div>";
       }).join("");
 
-      const chNames = { teams_widget: "Widget Microsoft Teams", browser_extension: "Extension Chrome / Edge" };
+      const chNames = { chrome_extension: "Extension Chrome / Edge", teams: "Microsoft Teams", teams_widget: "Widget Microsoft Teams", browser_extension: "Extension Chrome / Edge", web: "Portail Web" };
       document.getElementById("channel-list").innerHTML = (data.channels || []).map(ch =>
         "<div class="channel-box"><div class="channel-top"><span>" + esc(chNames[ch.channel] || ch.channel) + "</span><span style="color:#2563eb">" + ch.share_pct + " %</span></div><div class="channel-sub"><span>" + Number(ch.total_queries).toLocaleString("fr-FR") + " requêtes (" + ch.queries_30d + " sur 30j)</span><span>Confiance : " + (Number(ch.avg_confidence) * 100).toFixed(1) + " %</span></div></div>"
       ).join("");
