@@ -66,6 +66,17 @@ app.get("/health/db", async (req, res) => { try { const r = await db.query("SELE
 app.use("/auth", authRateLimiter, authRoute); app.use("/api", statusRoute); app.use("/api/referent", referentRateLimiter, referentRoute);
 app.use("/provider-assets", express.static(path.join(__dirname, "../public")));
 app.get("/favicon.ico", (req, res) => res.status(204).end());
+const webAdminDist = path.join(__dirname, "../../web-admin/dist");
+app.use("/admin-console", express.static(webAdminDist));
+app.get(["/admin-console", "/admin-console/*"], (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  return res.sendFile(path.join(webAdminDist, "index.html"));
+});
+app.use("/referent-console", express.static(webAdminDist));
+app.get(["/referent-console", "/referent-console/*"], (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  return res.sendFile(path.join(webAdminDist, "index.html"));
+});
 app.get("/provider-console", (req, res) => { res.setHeader("Cache-Control", "no-store"); return res.sendFile(path.join(__dirname, "../public/provider-dashboard.html")); });
 app.use("/api/provider", providerAuth, providerRoute);
 app.use("/api", tenantAuth, queryRateLimiter, queryRoute); app.use("/api", tenantAuth, documentsRoute); app.use("/api", tenantAuth, acknowledgmentsRoute); app.use("/api", tenantAuth, tenantAuth.requireAdminRole, adminRoute);

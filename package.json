@@ -1,11 +1,11 @@
 {
-"name": "bob-acr-monorepo",
-"private": true,
-"engines": {
-"node": ">=20"
-},
-"scripts": {
-"build": "npm --prefix apps/api install && npm --prefix apps/api run build --if-present",
-"start": "npm --prefix apps/api run start"
-}
+  "name": "bob-acr-monorepo",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "npm --prefix apps/api install && npm --prefix apps/api run build --if-present && npm --prefix apps/web-admin install && npm --prefix apps/web-admin run build",
+    "start": "npm --prefix apps/api run start"
+  }
 }
