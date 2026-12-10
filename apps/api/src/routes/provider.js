@@ -301,6 +301,7 @@ return res.status(400).json({ status: "error", message: "Identifiant invalide." 
 const client = await db.pool.connect();
 try {
 await client.query("BEGIN");
+await client.query("SELECT set_config('app.current_tenant_id', '', true), set_config('app.provider_mode', 'on', true)");
 const { rows } = await client.query(
   "SELECT id FROM documents WHERE id = $1 AND is_shared_base = true",
   [req.params.id]
