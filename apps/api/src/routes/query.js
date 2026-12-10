@@ -3,7 +3,7 @@ const { logProviderError } = require('../services/errorLogger');
 const express = require("express");
 const crypto = require("crypto");
 const db = require("../services/db");
-const { embedText, generateAnswer } = require("../services/llm");
+const { embedText, generateAnswer, estimateMistralCostEur } = require("../services/llm");
 
 const router = express.Router();
 
@@ -20,7 +20,11 @@ function ensureEscalationColumns() {
           ADD COLUMN IF NOT EXISTS referent_answer_sha256 VARCHAR(64),
           ADD COLUMN IF NOT EXISTS answered_by_role VARCHAR(50),
           ADD COLUMN IF NOT EXISTS answered_at TIMESTAMPTZ,
-          ADD COLUMN IF NOT EXISTS referent_acknowledged_at TIMESTAMPTZ;
+          ADD COLUMN IF NOT EXISTS referent_acknowledged_at TIMESTAMPTZ,
+          ADD COLUMN IF NOT EXISTS model_name VARCHAR(64),
+          ADD COLUMN IF NOT EXISTS prompt_tokens INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS completion_tokens INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS estimated_cost_eur NUMERIC(10,6) NOT NULL DEFAULT 0;
       `)
       .catch((err) => {
         console.error("Migration auto query_logs (colonnes réponse référent):", err.message);
@@ -246,7 +250,17 @@ Règles de sécurité impératives :
     }
 
     const unansweredFlag = !hasContext || answerIndicatesMissingDocInfo(rawAnswer);
-    const finalAnswer = unansweredFlag ? OUT_OF_SCOPE_PROMPT_ANSWER : rawAnswer;
+    const finalAnswer = String(unansweredFlag ? OUT_OF_SCOPE_PROMPT_ANSWER : rawAnswer);
+    const embedTokens = (typeof queryEmbedding !== "undefined" && queryEmbedding?.usage?.prompt_tokens) || 0;
+    const chatPromptTokens = rawAnswer?.usage?.prompt_tokens || 0;
+    const chatCompletionTokens = rawAnswer?.usage?.completion_tokens || 0;
+    const usedModel = rawAnswer?.usage?.model || "mistral-small-latest";
+    const estimatedCostEur = estimateMistralCostEur({
+      model: usedModel,
+      promptTokens: chatPromptTokens,
+      completionTokens: chatCompletionTokens,
+      embedTokens,
+    });
     const wasEscalated = false;
     const escalatedToRole = null;
     const citedDocumentId = !unansweredFlag && bestChunk ? bestChunk.document_id : null;
@@ -266,9 +280,13 @@ Règles de sécurité impératives :
          confidence_score,
          unanswered_flag,
          was_escalated,
-         escalated_to_role
+         escalated_to_role,
+         model_name,
+         prompt_tokens,
+         completion_tokens,
+         estimated_cost_eur
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        RETURNING id, created_at`,
       [
         req.tenant.id,
@@ -280,6 +298,10 @@ Règles de sécurité impératives :
         unansweredFlag,
         wasEscalated,
         escalatedToRole,
+        usedModel,
+        embedTokens + chatPromptTokens,
+        chatCompletionTokens,
+        estimatedCostEur,
       ]
     );
 

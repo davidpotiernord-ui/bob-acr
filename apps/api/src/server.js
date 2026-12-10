@@ -1,3 +1,4 @@
+const path = require("path");
 require("dotenv").config();
 const express = require("express"); const helmet = require("helmet"); const cors = require("cors");
 const db = require("./services/db");
@@ -63,6 +64,10 @@ const referentRateLimiter = createRateLimiter({
 app.get("/health", (req, res) => res.json({ status: "ok", service: "bob-api-gateway" }));
 app.get("/health/db", async (req, res) => { try { const r = await db.query("SELECT 1 AS ok, current_database() AS database"); res.json({ status: "ok", db: r.rows[0] }); } catch (err) { res.status(500).json({ status: "error", message: "Database connection failed" }); } });
 app.use("/auth", authRateLimiter, authRoute); app.use("/api", statusRoute); app.use("/api", referentRateLimiter, referentRoute);
+app.get("/provider-console", (req, res) => {
+  res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self';");
+  return res.sendFile(path.join(__dirname, "../public/provider-dashboard.html"));
+});
 app.use("/api/provider", providerAuth, providerRoute);
 app.use("/api", tenantAuth, queryRateLimiter, queryRoute); app.use("/api", tenantAuth, documentsRoute); app.use("/api", tenantAuth, acknowledgmentsRoute); app.use("/api", tenantAuth, tenantAuth.requireAdminRole, adminRoute);
 app.use(async (err, req, res, next) => {

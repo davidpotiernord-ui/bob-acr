@@ -442,4 +442,226 @@ router.patch("/tenants/:tenantId/custom-domains", async (req, res) => {
   }
 });
 
+
+// 5. Statistiques consolidées Console Provider (Cache 10 min + isolation transactionnelle SET LOCAL)
+let providerStatsCache = { data: null, expiresAt: 0 };
+const PROVIDER_STATS_TTL_MS = 10 * 60 * 1000;
+
+async function fetchProviderDashboardStats() {
+  const client = await db.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.current_tenant_id', '', true), set_config('app.provider_mode', 'on', true)");
+
+    const [globalRes, domainsRes, channelsRes, tenantsRes] = await Promise.all([
+      client.query(`
+        WITH tenant_count AS (SELECT COUNT(*)::int AS total_tenants FROM tenants),
+        user_stats AS (
+          SELECT
+            COUNT(*) FILTER (WHERE is_active = TRUE)::int AS total_active_accounts,
+            COUNT(*) FILTER (WHERE is_active = TRUE AND last_login_at >= NOW() - INTERVAL '30 days')::int AS active_users_30d
+          FROM users
+        ),
+        query_stats AS (
+          SELECT
+            COUNT(*)::int AS total_queries,
+            COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '30 days')::int AS queries_30d,
+            COUNT(*) FILTER (WHERE unanswered_flag = TRUE)::int AS unanswered_queries,
+            COUNT(*) FILTER (WHERE was_escalated = TRUE)::int AS escalated_queries,
+            COALESCE(ROUND(AVG(confidence_score), 3), 0) AS avg_confidence_score,
+            COALESCE(SUM(prompt_tokens + completion_tokens), 0)::bigint AS total_tokens,
+            COALESCE(ROUND(SUM(estimated_cost_eur), 2), 0) AS total_llm_cost_eur
+          FROM query_logs
+        ),
+        ack_stats AS (SELECT COUNT(*)::int AS total_acknowledgments FROM acknowledgments),
+        storage_stats AS (
+          SELECT COALESCE(SUM(pg_column_size(embedding) + pg_column_size(content)), 0) AS logical_vector_bytes
+          FROM document_chunks
+        ),
+        error_stats AS (
+          SELECT COALESCE(SUM(occurrences_count), 0)::int AS unresolved_errors
+          FROM provider_error_logs WHERE resolved_at IS NULL
+        )
+        SELECT
+          tc.total_tenants AS active_clients_count,
+          us.total_active_accounts,
+          us.active_users_30d,
+          qs.total_queries,
+          qs.queries_30d,
+          COALESCE(ROUND((qs.unanswered_queries::numeric / NULLIF(qs.total_queries, 0)) * 100, 2), 0) AS unanswered_rate_pct,
+          COALESCE(ROUND((qs.escalated_queries::numeric / NULLIF(qs.total_queries, 0)) * 100, 2), 0) AS escalation_rate_pct,
+          qs.avg_confidence_score,
+          qs.total_tokens,
+          qs.total_llm_cost_eur,
+          acks.total_acknowledgments,
+          COALESCE(ROUND(acks.total_acknowledgments::numeric / NULLIF(tc.total_tenants, 0), 1), 0) AS avg_acknowledgments_per_client,
+          COALESCE(ROUND(ss.logical_vector_bytes / 1048576.0, 2), 0) AS total_vector_storage_mb,
+          COALESCE(ROUND((ss.logical_vector_bytes / 1048576.0) / NULLIF(tc.total_tenants, 0), 2), 0) AS avg_storage_per_client_mb,
+          es.unresolved_errors
+        FROM tenant_count tc
+        CROSS JOIN user_stats us
+        CROSS JOIN query_stats qs
+        CROSS JOIN ack_stats acks
+        CROSS JOIN storage_stats ss
+        CROSS JOIN error_stats es
+      `),
+      client.query(`
+        WITH all_active_domains AS (
+          SELECT t.id AS tenant_id, m.key AS domain_code, UPPER(m.key) AS domain_label, FALSE AS is_custom
+          FROM tenants t
+          CROSS JOIN LATERAL jsonb_each_text(t.active_modules) m
+          WHERE m.value = 'true'
+          UNION ALL
+          SELECT td.tenant_id, td.code AS domain_code, td.label AS domain_label, TRUE AS is_custom
+          FROM tenant_domains td
+          WHERE td.active = TRUE
+        ),
+        query_by_module AS (
+          SELECT
+            COALESCE(module_code, 'non_classe') AS domain_code,
+            COUNT(*)::int AS total_queries,
+            COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '30 days')::int AS queries_30d,
+            COUNT(*) FILTER (WHERE unanswered_flag = TRUE)::int AS unanswered_count,
+            COUNT(*) FILTER (WHERE was_escalated = TRUE)::int AS escalated_count,
+            ROUND(AVG(confidence_score), 3) AS avg_confidence
+          FROM query_logs
+          GROUP BY COALESCE(module_code, 'non_classe')
+        )
+        SELECT
+          d.domain_code,
+          MAX(d.domain_label) AS domain_label,
+          BOOL_OR(d.is_custom) AS is_custom,
+          COUNT(DISTINCT d.tenant_id)::int AS clients_using_domain,
+          COALESCE(q.total_queries, 0)::int AS total_queries,
+          COALESCE(q.queries_30d, 0)::int AS queries_30d,
+          COALESCE(q.unanswered_count, 0)::int AS unanswered_count,
+          COALESCE(ROUND((COALESCE(q.unanswered_count, 0)::numeric / NULLIF(q.total_queries, 0)) * 100, 1), 0) AS unanswered_rate_pct,
+          COALESCE(q.escalated_count, 0)::int AS escalated_count,
+          q.avg_confidence
+        FROM all_active_domains d
+        LEFT JOIN query_by_module q ON q.domain_code = d.domain_code
+        GROUP BY d.domain_code, q.total_queries, q.queries_30d, q.unanswered_count, q.escalated_count, q.avg_confidence
+        ORDER BY total_queries DESC, clients_using_domain DESC
+      `),
+      client.query(`
+        SELECT
+          channel,
+          COUNT(*)::int AS total_queries,
+          COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '30 days')::int AS queries_30d,
+          COALESCE(ROUND((COUNT(*)::numeric / NULLIF(SUM(COUNT(*)) OVER (), 0)) * 100, 1), 0) AS share_pct,
+          COALESCE(ROUND(AVG(confidence_score), 3), 0) AS avg_confidence
+        FROM query_logs
+        GROUP BY channel
+        ORDER BY total_queries DESC
+      `),
+      client.query(`
+        WITH std_domains AS (
+          SELECT t.id AS tenant_id, COUNT(*) FILTER (WHERE m.value = 'true')::int AS std_domains_count
+          FROM tenants t
+          LEFT JOIN LATERAL jsonb_each_text(t.active_modules) m ON TRUE
+          GROUP BY t.id
+        ),
+        custom_domains AS (
+          SELECT tenant_id, COUNT(*) FILTER (WHERE active = TRUE)::int AS custom_domains_count
+          FROM tenant_domains GROUP BY tenant_id
+        ),
+        user_metrics AS (
+          SELECT
+            tenant_id,
+            COUNT(*) FILTER (WHERE is_active = TRUE)::int AS active_accounts,
+            COUNT(*) FILTER (WHERE is_active = TRUE AND last_login_at >= NOW() - INTERVAL '30 days')::int AS active_users_30d
+          FROM users GROUP BY tenant_id
+        ),
+        query_metrics AS (
+          SELECT
+            tenant_id,
+            COUNT(*)::int AS total_queries,
+            COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '30 days')::int AS queries_30d,
+            COUNT(*) FILTER (WHERE unanswered_flag = TRUE)::int AS unanswered_queries,
+            COUNT(*) FILTER (WHERE was_escalated = TRUE)::int AS escalated_queries,
+            COALESCE(SUM(prompt_tokens + completion_tokens), 0)::bigint AS total_tokens,
+            COALESCE(ROUND(SUM(estimated_cost_eur), 2), 0) AS llm_cost_eur,
+            MAX(created_at) AS last_activity_at
+          FROM query_logs GROUP BY tenant_id
+        ),
+        ack_metrics AS (
+          SELECT tenant_id, COUNT(*)::int AS total_acknowledgments FROM acknowledgments GROUP BY tenant_id
+        ),
+        storage_metrics AS (
+          SELECT
+            dc.tenant_id,
+            COUNT(DISTINCT dc.document_id)::int AS indexed_docs_count,
+            COALESCE(SUM(pg_column_size(dc.embedding) + pg_column_size(dc.content)), 0) AS vector_bytes
+          FROM document_chunks dc GROUP BY dc.tenant_id
+        ),
+        error_metrics AS (
+          SELECT tenant_id, COALESCE(SUM(occurrences_count), 0)::int AS unresolved_errors
+          FROM provider_error_logs WHERE resolved_at IS NULL GROUP BY tenant_id
+        )
+        SELECT
+          t.id AS tenant_id,
+          t.name AS client_name,
+          t.slug,
+          t.plan_tier,
+          (COALESCE(sd.std_domains_count, 0) + COALESCE(cd.custom_domains_count, 0))::int AS total_active_domains,
+          COALESCE(sd.std_domains_count, 0)::int AS standard_domains,
+          COALESCE(cd.custom_domains_count, 0)::int AS custom_domains,
+          COALESCE(um.active_accounts, 0)::int AS total_users,
+          COALESCE(um.active_users_30d, 0)::int AS active_users_30d,
+          COALESCE(qm.total_queries, 0)::int AS total_queries,
+          COALESCE(qm.queries_30d, 0)::int AS queries_30d,
+          COALESCE(qm.unanswered_queries, 0)::int AS unanswered_queries,
+          COALESCE(qm.escalated_queries, 0)::int AS escalated_queries,
+          COALESCE(am.total_acknowledgments, 0)::int AS total_acknowledgments,
+          COALESCE(sm.indexed_docs_count, 0)::int AS indexed_docs,
+          COALESCE(ROUND(COALESCE(sm.vector_bytes, 0) / 1048576.0, 2), 0) AS storage_mb,
+          COALESCE(em.unresolved_errors, 0)::int AS unresolved_errors,
+          COALESCE(qm.total_tokens, 0)::bigint AS total_tokens,
+          COALESCE(qm.llm_cost_eur, 0) AS llm_cost_eur,
+          qm.last_activity_at
+        FROM tenants t
+        LEFT JOIN std_domains sd ON sd.tenant_id = t.id
+        LEFT JOIN custom_domains cd ON cd.tenant_id = t.id
+        LEFT JOIN user_metrics um ON um.tenant_id = t.id
+        LEFT JOIN query_metrics qm ON qm.tenant_id = t.id
+        LEFT JOIN ack_metrics am ON am.tenant_id = t.id
+        LEFT JOIN storage_metrics sm ON sm.tenant_id = t.id
+        LEFT JOIN error_metrics em ON em.tenant_id = t.id
+        ORDER BY qm.queries_30d DESC NULLS LAST, t.created_at DESC
+      `)
+    ]);
+
+    await client.query("COMMIT");
+
+    return {
+      generatedAt: new Date().toISOString(),
+      global: globalRes.rows[0] || {},
+      domains: domainsRes.rows || [],
+      channels: channelsRes.rows || [],
+      tenants: tenantsRes.rows || []
+    };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+router.get("/stats", async (req, res) => {
+  try {
+    const forceRefresh = req.query.refresh === "true";
+    const now = Date.now();
+    if (!forceRefresh && providerStatsCache.data && providerStatsCache.expiresAt > now) {
+      return res.json({ ...providerStatsCache.data, cached: true });
+    }
+    const stats = await fetchProviderDashboardStats();
+    providerStatsCache = { data: stats, expiresAt: now + PROVIDER_STATS_TTL_MS };
+    return res.json({ ...stats, cached: false });
+  } catch (err) {
+    console.error("[provider/stats GET]", err);
+    return res.status(500).json({ error: "Erreur calcul statistiques console provider" });
+  }
+});
+
 module.exports = router;
