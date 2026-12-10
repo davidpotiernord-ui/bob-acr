@@ -1,0 +1,89 @@
+const API_URL = "/api/provider/stats";
+const MOCK_DATA = {
+  generatedAt: new Date().toISOString(),
+  global: {
+    active_clients_count: 1, total_active_accounts: 12, active_users_30d: 2,
+    total_queries: 63, queries_30d: 63, unanswered_rate_pct: 23.81,
+    escalation_rate_pct: 15.87, avg_confidence_score: 0.767, total_acknowledgments: 7,
+    avg_acknowledgments_per_client: 7.0, total_vector_storage_mb: 0.06,
+    avg_storage_per_client_mb: 0.06, total_tokens: 0, total_llm_cost_eur: 0, unresolved_errors: 0
+  },
+  domains: [], channels: [], tenants: []
+};
+let currentData = MOCK_DATA;
+const tokenInput = document.getElementById("token-input");
+tokenInput.value = localStorage.getItem("bob_provider_token") || "";
+tokenInput.addEventListener("change", () => localStorage.setItem("bob_provider_token", tokenInput.value.trim()));
+function esc(s) { return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function relTime(iso) {
+  if (!iso) return "Aucune activité";
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 60) return "Il y a " + mins + " min";
+  const h = Math.floor(mins / 60);
+  return h < 24 ? "Il y a " + h + " h" : "Il y a " + Math.floor(h / 24) + " j";
+}
+function isSilent(iso) { return !iso || (Date.now() - new Date(iso).getTime()) / 86400000 >= 14; }
+function renderAll(data, isMock) {
+  currentData = data;
+  document.getElementById("mock-badge").style.display = isMock ? "inline-block" : "none";
+  document.getElementById("last-sync").textContent = "Dernière synchronisation : " + new Date(data.generatedAt).toLocaleString("fr-FR");
+  const g = data.global;
+  const actPct = g.total_active_accounts ? Math.round((g.active_users_30d / g.total_active_accounts) * 100) : 0;
+  const cards = [
+    { title: "Clients Actifs", value: g.active_clients_count, detail: "Tenants isolés en production", color: "#2563eb" },
+    { title: "Utilisateurs Actifs (30j)", value: g.active_users_30d + " / " + g.total_active_accounts, detail: "Taux d'activation : " + actPct + " %", color: "#0d9488" },
+    { title: "Requêtes Utilisateurs", value: Number(g.total_queries).toLocaleString("fr-FR"), detail: Number(g.queries_30d).toLocaleString("fr-FR") + " sur 30j · Sans rép. : " + g.unanswered_rate_pct + " %", color: "#4f46e5" },
+    { title: "Émargements Totaux", value: Number(g.total_acknowledgments).toLocaleString("fr-FR"), detail: "Moyenne : " + g.avg_acknowledgments_per_client + " / client", color: "#16a34a" },
+    { title: "Stockage Vectoriel", value: g.total_vector_storage_mb + " Mo", detail: "Moyenne : " + g.avg_storage_per_client_mb + " Mo / client", color: "#7c3aed" },
+    { title: "Coût Tokens LLM", value: Number(g.total_llm_cost_eur || 0).toFixed(2) + " €", detail: Number(g.total_tokens || 0).toLocaleString("fr-FR") + " tokens Mistral", color: "#d97706" },
+    { title: "Alertes & Erreurs", value: g.unresolved_errors, detail: "Confiance RAG moy. : " + (Number(g.avg_confidence_score) * 100).toFixed(1) + " %", color: Number(g.unresolved_errors) > 0 ? "#dc2626" : "#16a34a" }
+  ];
+  document.getElementById("kpi-grid").innerHTML = cards.map(c =>
+    `<div class="kpi-card" style="border-top-color:${c.color}"><div class="kpi-title">${esc(c.title)}</div><div class="kpi-value">${esc(c.value)}</div><div class="kpi-detail">${esc(c.detail)}</div></div>`
+  ).join("");
+  const domains = data.domains || [];
+  const maxQ = Math.max(...domains.map(d => Number(d.total_queries)), 1);
+  document.getElementById("domain-list").innerHTML = domains.map(d => {
+    const pct = Math.max(4, Math.round((Number(d.total_queries) / maxQ) * 100));
+    return `<div><div class="domain-meta"><div class="domain-left"><span class="domain-label">${esc(d.domain_label)}</span><span class="tag ${d.is_custom ? "tag-custom" : "tag-std"}">${d.is_custom ? "Custom" : "Standard"}</span><span class="muted">${d.clients_using_domain} client(s)</span></div><div><strong>${Number(d.total_queries).toLocaleString("fr-FR")} req.</strong> <span class="muted">(${d.queries_30d} / 30j · ${d.unanswered_rate_pct} % sans rép.)</span></div></div><div class="progress-track"><div class="progress-fill" style="width:${pct}%;background:${d.is_custom ? "#8b5cf6" : "#2563eb"}"></div></div></div>`;
+  }).join("");
+  const chNames = { chrome_extension: "Extension Chrome / Edge", teams: "Microsoft Teams", teams_widget: "Widget Microsoft Teams", browser_extension: "Extension Chrome / Edge", web: "Portail Web" };
+  document.getElementById("channel-list").innerHTML = (data.channels || []).map(ch =>
+    `<div class="channel-box"><div class="channel-top"><span>${esc(chNames[ch.channel] || ch.channel)}</span><span style="color:#2563eb">${ch.share_pct} %</span></div><div class="channel-sub"><span>${Number(ch.total_queries).toLocaleString("fr-FR")} requêtes (${ch.queries_30d} sur 30j)</span><span>Confiance : ${(Number(ch.avg_confidence) * 100).toFixed(1)} %</span></div></div>`
+  ).join("");
+  const silentCount = (data.tenants || []).filter(t => isSilent(t.last_activity_at)).length;
+  const customTotal = (data.tenants || []).reduce((s, t) => s + Number(t.custom_domains || 0), 0);
+  document.getElementById("vigilance-list").innerHTML =
+    `<li><strong>Escalades référents :</strong> ${g.escalation_rate_pct} % des requêtes transmises aux référents conformité.</li>` +
+    `<li><strong>Clients silencieux (+14j) :</strong> ${silentCount} client(s) à relancer.</li>` +
+    `<li><strong>Domaines custom actifs :</strong> ${customTotal} domaine(s) sur mesure déployé(s).</li>`;
+  renderTenants();
+}
+function renderTenants() {
+  const q = document.getElementById("search-input").value.toLowerCase();
+  const plan = document.getElementById("plan-filter").value;
+  const sort = document.getElementById("sort-select").value;
+  const list = (currentData.tenants || [])
+    .filter(t => (t.client_name.toLowerCase().includes(q) || t.slug.toLowerCase().includes(q)) && (plan === "all" || t.plan_tier === plan))
+    .sort((a, b) => Number(b[sort] || 0) - Number(a[sort] || 0));
+  document.getElementById("table-title").textContent = "Détail par Client (" + list.length + ")";
+  document.getElementById("tenants-tbody").innerHTML = list.map(t => {
+    const silent = isSilent(t.last_activity_at);
+    return `<tr><td><div><strong>${esc(t.client_name)}</strong>${Number(t.unresolved_errors) > 0 ? `<span class="pill pill-err">${t.unresolved_errors} err.</span>` : ""}${silent ? `<span class="pill pill-silent">Silencieux</span>` : ""}</div><div class="slug">${esc(t.slug)}</div></td><td><span class="pill">${esc(t.plan_tier)}</span></td><td class="right"><strong>${t.total_active_domains}</strong> <span class="muted">(${t.standard_domains} / ${t.custom_domains})</span></td><td class="right"><strong>${t.active_users_30d}</strong> <span class="muted">/ ${t.total_users}</span></td><td class="right"><strong>${Number(t.queries_30d).toLocaleString("fr-FR")}</strong> <span class="muted">/ ${Number(t.total_queries).toLocaleString("fr-FR")}</span></td><td class="right"><strong>${Number(t.total_acknowledgments).toLocaleString("fr-FR")}</strong></td><td class="right"><strong>${t.storage_mb} Mo</strong> <span class="muted">(${t.indexed_docs} docs)</span></td><td class="right"><strong>${Number(t.llm_cost_eur || 0).toFixed(2)} €</strong> <span class="muted">(${Math.round(Number(t.total_tokens || 0) / 1000)}k tok.)</span></td><td class="right" style="color:${silent ? "#b45309" : "#475569"};font-weight:${silent ? "600" : "400"}">${relTime(t.last_activity_at)}</td></tr>`;
+  }).join("");
+}
+async function loadStats(refresh = false) {
+  const btn = document.getElementById("btn-refresh");
+  btn.disabled = true;
+  try {
+    const token = tokenInput.value.trim();
+    const res = await fetch(refresh ? API_URL + "?refresh=true" : API_URL, { headers: token ? { Authorization: "Bearer " + token } : {} });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    renderAll(await res.json(), false);
+  } catch (e) { renderAll(MOCK_DATA, true); } finally { btn.disabled = false; }
+}
+document.getElementById("btn-refresh").addEventListener("click", () => loadStats(true));
+document.getElementById("search-input").addEventListener("input", renderTenants);
+document.getElementById("plan-filter").addEventListener("change", renderTenants);
+document.getElementById("sort-select").addEventListener("change", renderTenants);
+loadStats(false);
