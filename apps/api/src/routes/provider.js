@@ -250,7 +250,7 @@ const { rows } = await client.query(
     $4,
     $5,
     $6,
-    CASE WHEN $5::text = 'published' THEN NOW() ELSE NULL END
+    CASE WHEN $5::varchar = 'published' THEN NOW() ELSE NULL END
   )
   RETURNING id, module_code, title, version, sha256_hash, status, audience_scope, published_at, created_at
   `,
