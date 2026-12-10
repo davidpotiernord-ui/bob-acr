@@ -308,8 +308,8 @@ const normalizedStatus = status === "active" ? "published" : status;
 const { rows } = await runProviderQuery(
   `
   UPDATE documents
-  SET status = $1,
-      published_at = CASE WHEN $1 = 'published' AND published_at IS NULL THEN NOW() ELSE published_at END
+  SET status = $1::varchar,
+      published_at = CASE WHEN $1::varchar = 'published' AND published_at IS NULL THEN NOW() ELSE published_at END
   WHERE id = $2 AND is_shared_base = true
   RETURNING id, module_code, title, version, sha256_hash, status, audience_scope, published_at, created_at
   `,
