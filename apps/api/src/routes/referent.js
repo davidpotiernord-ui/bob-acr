@@ -30,7 +30,6 @@ function ensureReferentAndPushSchema() {
       ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_hash VARCHAR(64);
       ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_expires_at TIMESTAMPTZ;
       ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_revoked_at TIMESTAMPTZ;
-      UPDATE tenant_referents SET access_token = encode(gen_random_bytes(24), 'hex') WHERE access_token IS NULL AND access_token_hash IS NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_token ON tenant_referents (access_token) WHERE access_token IS NOT NULL;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_token_hash ON tenant_referents (access_token_hash) WHERE access_token_hash IS NOT NULL;
       ALTER TABLE documents ADD COLUMN IF NOT EXISTS module_code VARCHAR(40) DEFAULT 'socle_ri';
@@ -85,9 +84,9 @@ async function referentTokenAuth(req, res, next) {
               r.access_token_expires_at, r.access_token_revoked_at, t.name AS tenant_name
        FROM tenant_referents r
        JOIN tenants t ON t.id = r.tenant_id
-       WHERE r.access_token_hash = $1 OR (r.access_token_hash IS NULL AND r.access_token = $2)
+       WHERE r.access_token_hash = $1
        LIMIT 1`,
-      [tokenHash, rawToken]
+      [tokenHash]
     );
     if (!rows.length) return res.status(401).json({ status: "error", message: "Lien référent invalide." });
     if (rows[0].access_token_revoked_at) {

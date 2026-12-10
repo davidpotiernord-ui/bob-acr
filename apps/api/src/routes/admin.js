@@ -43,7 +43,6 @@ function ensureAdminSchema() {
         ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_hash VARCHAR(64);
         ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_expires_at TIMESTAMPTZ;
         ALTER TABLE tenant_referents ADD COLUMN IF NOT EXISTS access_token_revoked_at TIMESTAMPTZ;
-        UPDATE tenant_referents SET access_token = encode(gen_random_bytes(24), 'hex') WHERE access_token IS NULL AND access_token_hash IS NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_token_hash ON tenant_referents (access_token_hash) WHERE access_token_hash IS NOT NULL;
         CREATE UNIQUE INDEX IF NOT EXISTS idx_tenant_referents_tenant_email
           ON tenant_referents (tenant_id, LOWER(email));
@@ -105,8 +104,6 @@ function mapReferentRow(row, options = {}) {
   };
   if (options.plainToken) {
     payload.accessToken = options.plainToken;
-  } else if (row.access_token) {
-    payload.accessToken = row.access_token;
   }
   return payload;
 }
@@ -360,7 +357,7 @@ router.get("/admin/referents", async (req, res) => {
     ]);
 
     let result = await client.query(
-      `SELECT id, full_name, email, role, access_level, scopes, access_token, created_at
+      `SELECT id, full_name, email, role, access_level, scopes, access_token_expires_at, access_token_revoked_at, created_at
        FROM tenant_referents
        WHERE tenant_id = $1
        ORDER BY created_at ASC`,
@@ -369,17 +366,17 @@ router.get("/admin/referents", async (req, res) => {
 
     if (result.rowCount === 0) {
       await client.query(
-        `INSERT INTO tenant_referents (tenant_id, full_name, email, role, access_level, scopes, access_token)
+        `INSERT INTO tenant_referents (tenant_id, full_name, email, role, access_level, scopes, access_token, access_token_hash)
          VALUES
-           ($1, 'Direction Conformité', 'conformite@atelier-metal.fr', 'admin_conformite', 'read_write', ARRAY['socle_ri','rgpd','cyber','sapin_ii','lcb_ft']::TEXT[], encode(gen_random_bytes(24), 'hex')),
-           ($1, 'Claire Moreau', 'claire.moreau@atelier-metal.fr', 'referent_metier', 'read_write', ARRAY['socle_ri','cyber']::TEXT[], encode(gen_random_bytes(24), 'hex')),
-           ($1, 'Marc Lefèvre', 'marc.lefevre@atelier-metal.fr', 'referent_metier', 'read_write', ARRAY['rgpd','sapin_ii','lcb_ft']::TEXT[], encode(gen_random_bytes(24), 'hex'))
+           ($1, 'Direction Conformité', 'conformite@atelier-metal.fr', 'admin_conformite', 'read_write', ARRAY['socle_ri','rgpd','cyber','sapin_ii','lcb_ft']::TEXT[], NULL, encode(digest(gen_random_bytes(24)::text, 'sha256'), 'hex')),
+           ($1, 'Claire Moreau', 'claire.moreau@atelier-metal.fr', 'referent_metier', 'read_write', ARRAY['socle_ri','cyber']::TEXT[], NULL, encode(digest(gen_random_bytes(24)::text, 'sha256'), 'hex')),
+           ($1, 'Marc Lefèvre', 'marc.lefevre@atelier-metal.fr', 'referent_metier', 'read_write', ARRAY['rgpd','sapin_ii','lcb_ft']::TEXT[], NULL, encode(digest(gen_random_bytes(24)::text, 'sha256'), 'hex'))
          ON CONFLICT DO NOTHING`,
         [req.tenant.id]
       );
 
       result = await client.query(
-        `SELECT id, full_name, email, role, access_level, scopes, access_token, created_at
+        `SELECT id, full_name, email, role, access_level, scopes, access_token_expires_at, access_token_revoked_at, created_at
          FROM tenant_referents
          WHERE tenant_id = $1
          ORDER BY created_at ASC`,
@@ -432,23 +429,29 @@ router.post("/admin/referents", requireAdminRole, async (req, res) => {
       req.tenant.id,
     ]);
 
+    const plainToken = crypto.randomBytes(24).toString("hex");
+    const tokenHash = crypto.createHash("sha256").update(plainToken, "utf8").digest("hex");
+
     const insertRes = await client.query(
-      `INSERT INTO tenant_referents (tenant_id, full_name, email, role, access_level, scopes, access_token)
-       VALUES ($1, $2, $3, $4, $5, $6, encode(gen_random_bytes(24), 'hex'))
+      `INSERT INTO tenant_referents (tenant_id, full_name, email, role, access_level, scopes, access_token, access_token_hash, access_token_revoked_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, NULL)
        ON CONFLICT (tenant_id, LOWER(email))
        DO UPDATE SET
          full_name = EXCLUDED.full_name,
          role = EXCLUDED.role,
          access_level = EXCLUDED.access_level,
          scopes = EXCLUDED.scopes,
+         access_token = NULL,
+         access_token_hash = EXCLUDED.access_token_hash,
+         access_token_revoked_at = NULL,
          updated_at = NOW()
-       RETURNING id, full_name, email, role, access_level, scopes, access_token, created_at`,
-      [req.tenant.id, name.trim(), email.trim().toLowerCase(), cleanRole, cleanAccess, cleanScopes]
+       RETURNING id, full_name, email, role, access_level, scopes, access_token_expires_at, access_token_revoked_at, created_at`,
+      [req.tenant.id, name.trim(), email.trim().toLowerCase(), cleanRole, cleanAccess, cleanScopes, tokenHash]
     );
 
     await client.query("COMMIT");
 
-    const referent = mapReferentRow(insertRes.rows[0]);
+    const referent = mapReferentRow(insertRes.rows[0], { plainToken });
     let emailStatus = { sent: false };
 
     if (sendEmail) {
@@ -538,7 +541,7 @@ router.patch("/admin/referents/:referentId", requireAdminRole, async (req, res) 
     }
 
     const refreshed = await client.query(
-      `SELECT id, full_name, email, role, access_level, scopes, access_token, access_token_expires_at, access_token_revoked_at, created_at
+      `SELECT id, full_name, email, role, access_level, scopes, access_token_expires_at, access_token_revoked_at, created_at
        FROM tenant_referents
        WHERE id = $1 AND tenant_id = $2`,
       [referentId, req.tenant.id]
