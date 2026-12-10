@@ -114,6 +114,7 @@ document.getElementById("tenants-tbody").addEventListener("click", async (e) => 
     await loadStats(true);
   } catch (err) {
     alert("Erreur lors de la mise à jour du quota : " + err.message);
-    btn.disabled = false;
+  } finally {
+    setTimeout(() => { btn.disabled = false; }, 800);
   }
 });
