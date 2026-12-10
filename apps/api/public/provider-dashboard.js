@@ -180,7 +180,7 @@ tbody.innerHTML = docs.map(d => {
     '<td>' + escHtml(d.audience_scope || "all") + '</td>' +
     '<td>' + escHtml(d.status) + '</td>' +
     '<td class="right">' + Number(d.chunks_count || 0) + '</td>' +
-    '<td class="right"><button type="button" class="btn-toggle-shared-status" data-doc-id="' + escHtml(d.id) + '" data-next-status="' + nextStatus + '" style="padding:4px 8px;border-radius:5px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:11px;font-weight:600;cursor:pointer;">' + nextLabel + '</button></td>' +
+    '<td class="right"><button type="button" class="btn-toggle-shared-status" data-doc-id="' + escHtml(d.id) + '" data-next-status="' + nextStatus + '" style="padding:4px 8px;border-radius:5px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:11px;font-weight:600;cursor:pointer;margin-right:6px;">' + nextLabel + '</button><button type="button" class="btn-delete-shared-doc" data-doc-id="' + escHtml(d.id) + '" data-doc-title="' + escHtml(d.title) + '" style="padding:4px 8px;border-radius:5px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:11px;font-weight:600;cursor:pointer;">Supprimer</button></td>' +
     '</tr>';
 }).join("");
 } catch (err) {
@@ -218,7 +218,29 @@ if (!res.ok) throw new Error(body.error || ("HTTP " + res.status));
 document.getElementById("shared-doc-title").value = "";
 document.getElementById("shared-doc-content").value = "";
 if (fb) { fb.style.color = "#15803d"; fb.textContent = "Document publié et indexé (" + (body.chunks_count ?? "OK") + " chunks)."; }
+await 
+document.getElementById("shared-docs-tbody")?.addEventListener("click", async (e) => {
+const delBtn = e.target.closest(".btn-delete-shared-doc");
+if (!delBtn) return;
+const token = getProviderToken();
+if (!token) { alert("Renseignez d'abord le Token Provider en haut à droite."); return; }
+const title = delBtn.dataset.docTitle || "ce document";
+if (!confirm("Supprimer définitivement le document mutualisé « " + title + " » et ses chunks ?")) return;
+delBtn.disabled = true;
+try {
+const res = await fetch("/api/provider/shared-documents/" + encodeURIComponent(delBtn.dataset.docId), {
+  method: "DELETE",
+  headers: { Authorization: "Bearer " + token }
+});
+if (!res.ok) throw new Error("HTTP " + res.status);
 await loadSharedDocuments();
+} catch (err) {
+alert("Erreur suppression : " + err.message);
+delBtn.disabled = false;
+}
+});
+
+loadSharedDocuments();
 } catch (err) {
 if (fb) { fb.style.color = "#b91c1c"; fb.textContent = "Erreur publication : " + err.message; }
 } finally {

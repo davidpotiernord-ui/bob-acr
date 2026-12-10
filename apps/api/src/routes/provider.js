@@ -293,6 +293,34 @@ client.release();
 }
 });
 
+router.delete("/shared-documents/:id", async (req, res) => {
+if (!UUID_V4_REGEX.test(String(req.params.id || "").trim())) {
+return res.status(400).json({ status: "error", message: "Identifiant invalide." });
+}
+const client = await db.pool.connect();
+try {
+await client.query("BEGIN");
+const { rows } = await client.query(
+  "SELECT id FROM documents WHERE id = $1 AND is_shared_base = true",
+  [req.params.id]
+);
+if (!rows[0]) {
+  await client.query("ROLLBACK");
+  return res.status(404).json({ error: "Document mutualisé introuvable." });
+}
+await client.query("DELETE FROM document_chunks WHERE document_id = $1", [req.params.id]);
+await client.query("DELETE FROM documents WHERE id = $1 AND is_shared_base = true", [req.params.id]);
+await client.query("COMMIT");
+return res.json({ deleted: true, id: req.params.id });
+} catch (err) {
+await client.query("ROLLBACK").catch(() => {});
+console.error("[provider/shared-documents DELETE]", err);
+return res.status(500).json({ error: "Erreur suppression document mutualisé" });
+} finally {
+client.release();
+}
+});
+
 router.patch("/shared-documents/:id/status", async (req, res) => {
   if (!UUID_V4_REGEX.test(String(req.params.id || "").trim())) {
     return res.status(400).json({ status: "error", message: "Identifiant invalide." });
