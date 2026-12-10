@@ -150,45 +150,63 @@ function getProviderToken() {
 const el = document.getElementById("provider-token-input") || document.querySelector('input[type="password"], input[id*="token"]');
 return el ? el.value.trim() : "";
 }
-async function loadSharedDocuments() {
-const tbody = document.getElementById("shared-docs-tbody");
-const fb = document.getElementById("shared-doc-feedback");
-if (!tbody) return;
-const token = getProviderToken();
-if (!token) {
-tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;">Renseignez le Token Provider pour charger le socle mutualisé.</td></tr>';
-return;
-}
-try {
-const res = await fetch("/api/provider/shared-documents", {
-  headers: { Authorization: "Bearer " + token }
-});
-if (!res.ok) throw new Error("HTTP " + res.status);
-const data = await res.json();
-const docs = data.documents || [];
-if (!docs.length) {
-  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;">Aucun document dans le socle mutualisé.</td></tr>';
-  return;
-}
-tbody.innerHTML = docs.map(d => {
-  const nextStatus = d.status === "published" ? "archived" : "published";
-  const nextLabel = d.status === "published" ? "Archiver" : "Publier";
-  return '<tr>' +
-    '<td><strong>' + escHtml(d.title) + '</strong><br><span style="font-size:11px;color:#64748b;">' + escHtml(String(d.sha256_hash || "").slice(0, 12)) + '</span></td>' +
-    '<td>' + escHtml(d.module_code) + '</td>' +
-    '<td>' + escHtml(d.version) + '</td>' +
-    '<td>' + escHtml(d.audience_scope || "all") + '</td>' +
-    '<td>' + escHtml(d.status) + '</td>' +
-    '<td class="right">' + Number(d.chunks_count || 0) + '</td>' +
-    '<td class="right"><button type="button" class="btn-toggle-shared-status" data-doc-id="' + escHtml(d.id) + '" data-next-status="' + nextStatus + '" style="padding:4px 8px;border-radius:5px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:11px;font-weight:600;cursor:pointer;margin-right:6px;">' + nextLabel + '</button><button type="button" class="btn-delete-shared-doc" data-doc-id="' + escHtml(d.id) + '" data-doc-title="' + escHtml(d.title) + '" style="padding:4px 8px;border-radius:5px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:11px;font-weight:600;cursor:pointer;">Supprimer</button></td>' +
-    '</tr>';
-}).join("");
-} catch (err) {
-tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#b91c1c;">Erreur chargement socle : ' + escHtml(err.message) + '</td></tr>';
-if (fb) fb.textContent = err.message;
-}
+function renderSharedDocumentsRows(docs) {
+  const tbody = document.getElementById("shared-docs-tbody");
+  if (!tbody) return;
+  const list = docs || [];
+  if (!list.length) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;">Aucun document dans le socle mutualisé pour ce filtre.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = list.map(d => {
+    const nextStatus = d.status === "published" ? "archived" : "published";
+    const nextLabel = d.status === "published" ? "Archiver" : "Publier";
+    return '<tr>' +
+      '<td><strong>' + escHtml(d.title) + '</strong><br><span style="font-size:11px;color:#64748b;">' + escHtml(String(d.sha256_hash || "").slice(0, 12)) + '</span></td>' +
+      '<td>' + escHtml(d.module_code) + '</td>' +
+      '<td>' + escHtml(d.version) + '</td>' +
+      '<td>' + escHtml(d.audience_scope || "all") + '</td>' +
+      '<td>' + escHtml(d.status) + '</td>' +
+      '<td class="right">' + Number(d.chunks_count || 0) + '</td>' +
+      '<td class="right"><button type="button" class="btn-toggle-shared-status" data-doc-id="' + escHtml(d.id) + '" data-next-status="' + nextStatus + '" style="padding:4px 8px;border-radius:5px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:11px;font-weight:600;cursor:pointer;margin-right:6px;">' + nextLabel + '</button><button type="button" class="btn-delete-shared-doc" data-doc-id="' + escHtml(d.id) + '" data-doc-title="' + escHtml(d.title) + '" style="padding:4px 8px;border-radius:5px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:11px;font-weight:600;cursor:pointer;">Supprimer</button></td>' +
+      '</tr>';
+  }).join("");
 }
 
+async function loadSharedDocuments() {
+  const tbody = document.getElementById("shared-docs-tbody");
+  const fb = document.getElementById("shared-doc-feedback");
+  if (!tbody) return;
+  const token = getProviderToken();
+  if (!token) {
+    allSharedDocsCache = [];
+    syncModuleFilterOptions([]);
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;">Renseignez le Token Provider pour charger le socle mutualisé.</td></tr>';
+    return;
+  }
+  try {
+    const res = await fetch("/api/provider/shared-documents", {
+      headers: { Authorization: "Bearer " + token }
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const docs = data.documents || [];
+    allSharedDocsCache = docs;
+    syncModuleFilterOptions(docs);
+    if (!docs.length) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;">Aucun document dans le socle mutualisé.</td></tr>';
+      return;
+    }
+    renderSharedDocumentsRows(getFilteredSharedDocs(allSharedDocsCache));
+  } catch (err) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#b91c1c;">Erreur chargement socle : ' + escHtml(err.message) + '</td></tr>';
+    if (fb) fb.textContent = err.message;
+  }
+}
+
+document.getElementById("shared-module-filter")?.addEventListener("change", () => {
+  renderSharedDocumentsRows(getFilteredSharedDocs(allSharedDocsCache));
+});
 document.getElementById("btn-reload-shared-docs")?.addEventListener("click", loadSharedDocuments);
 
 document.getElementById("shared-doc-form")?.addEventListener("submit", async (e) => {
@@ -226,6 +244,11 @@ if (fb) { fb.style.color = "#15803d"; fb.textContent = "Document publié et inde
 }
 });
 
+moduleFilterEl?.addEventListener("change", () => {
+  if (typeof renderSharedDocuments === "function") {
+    renderSharedDocuments(getFilteredSharedDocs(allSharedDocsCache));
+  }
+});
 document.getElementById("shared-docs-tbody")?.addEventListener("click", async (e) => {
 const delBtn = e.target.closest(".btn-delete-shared-doc");
 if (!delBtn) return;
