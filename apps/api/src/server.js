@@ -67,40 +67,37 @@ app.use("/auth", authRateLimiter, authRoute); app.use("/api", statusRoute); app.
 app.use("/provider-assets", express.static(path.join(__dirname, "../public")));
 app.get("/favicon.ico", (req, res) => res.status(204).end());
 const webAdminDist = path.join(__dirname, "../../web-admin/dist");
-app.use("/admin-console", (req, res, next) => {
-if (req.path === "" || req.path === "/") {
-return next();
-}
-return express.static(webAdminDist, { index: false })(req, res, next);
+
+app.get("/admin-console", (req, res, next) => {
+  if (!req.originalUrl.split("?")[0].endsWith("/")) {
+    const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
+    return res.redirect(301, "/admin-console/" + qs);
+  }
+  return next();
 });
-app.get(/^\/admin-console(?:\/.*)?$/, (req, res, next) => {
-if (req.path.includes("/assets/")) {
-return res.status(404).end();
-}
-if (!req.path.endsWith("/")) {
-const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
-return res.redirect(301, req.path + "/" + qs);
-}
-res.setHeader("Cache-Control", "no-store");
-return res.sendFile(path.join(webAdminDist, "index.html"));
+app.use("/admin-console", express.static(webAdminDist, { index: false }));
+app.get("/admin-console/*", (req, res) => {
+  if (req.path.startsWith("/admin-console/assets/")) {
+    return res.status(404).type("text/plain").send("Asset not found");
+  }
+  res.setHeader("Cache-Control", "no-store");
+  return res.sendFile(path.join(webAdminDist, "index.html"));
 });
 
-app.use("/referent-console", (req, res, next) => {
-if (req.path === "" || req.path === "/") {
-return next();
-}
-return express.static(webAdminDist, { index: false })(req, res, next);
+app.get("/referent-console", (req, res, next) => {
+  if (!req.originalUrl.split("?")[0].endsWith("/")) {
+    const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
+    return res.redirect(301, "/referent-console/" + qs);
+  }
+  return next();
 });
-app.get(/^\/referent-console(?:\/.*)?$/, (req, res, next) => {
-if (req.path.includes("/assets/")) {
-return res.status(404).end();
-}
-if (!req.path.endsWith("/")) {
-const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";
-return res.redirect(301, req.path + "/" + qs);
-}
-res.setHeader("Cache-Control", "no-store");
-return res.sendFile(path.join(webAdminDist, "index.html"));
+app.use("/referent-console", express.static(webAdminDist, { index: false }));
+app.get("/referent-console/*", (req, res) => {
+  if (req.path.startsWith("/referent-console/assets/")) {
+    return res.status(404).type("text/plain").send("Asset not found");
+  }
+  res.setHeader("Cache-Control", "no-store");
+  return res.sendFile(path.join(webAdminDist, "index.html"));
 });
 
 app.get("/provider-console", (req, res) => { res.setHeader("Cache-Control", "no-store"); return res.sendFile(path.join(__dirname, "../public/provider-dashboard.html")); });
