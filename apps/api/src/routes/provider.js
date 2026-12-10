@@ -603,6 +603,7 @@ async function fetchProviderDashboardStats() {
           t.name AS client_name,
           t.slug,
           t.plan_tier,
+          COALESCE(t.unlimited_custom_domains, false) AS unlimited_custom_domains,
           (COALESCE(sd.std_domains_count, 0) + COALESCE(cd.custom_domains_count, 0))::int AS total_active_domains,
           COALESCE(sd.std_domains_count, 0)::int AS standard_domains,
           COALESCE(cd.custom_domains_count, 0)::int AS custom_domains,
