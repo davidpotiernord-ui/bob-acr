@@ -211,4 +211,4 @@ COMMIT;
 DROP POLICY IF EXISTS referent_token_lookup_policy ON tenant_referents;
 CREATE POLICY referent_token_lookup_policy ON tenant_referents
   FOR SELECT
-  USING (access_token IS NOT NULL AND length(access_token) > 0);
+  USING (access_token_hash IS NOT NULL AND length(access_token_hash::text) = 64);
