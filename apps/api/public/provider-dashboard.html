@@ -64,6 +64,7 @@
     .pill-silent { background: #fef3c7; color: #b45309; border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
     .muted { color: var(--muted); font-size: 12px; }
   </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
 <body>
   <header class="header">
@@ -162,7 +163,16 @@
 <form id="shared-doc-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
   <div>
     <label for="shared-doc-module" style="display:block;font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Code module</label>
-    <input id="shared-doc-module" type="text" value="socle_ri" required style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
+    <select id="shared-doc-module" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;background:#ffffff;">
+      <option value="socle_ri">socle_ri (Règlement intérieur)</option>
+      <option value="socle_rgpd">socle_rgpd (RGPD / CNIL)</option>
+      <option value="socle_cyber">socle_cyber (Cybersécurité)</option>
+      <option value="socle_sapin">socle_sapin (Loi Sapin II)</option>
+      <option value="socle_lcb_ft">socle_lcb_ft (LCB-FT)</option>
+      <option value="socle_ia">socle_ia (Conformité IA)</option>
+      <option value="__custom__">Autre code (saisie manuelle)...</option>
+    </select>
+    <input id="shared-doc-module-custom" type="text" placeholder="Ex. socle_securite" style="display:none;margin-top:6px;width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
   </div>
   <div>
     <label for="shared-doc-title" style="display:block;font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Titre du document *</label>
@@ -185,7 +195,12 @@
     </select>
   </div>
   <div style="grid-column:1 / -1;">
-    <label for="shared-doc-content" style="display:block;font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Contenu textuel pour indexation RAG *</label>
+          <div style="grid-column:1 / -1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;background:#ffffff;border:1px dashed #cbd5e1;border-radius:6px;">
+    <label for="shared-doc-file" style="font-size:12px;font-weight:600;color:#0f172a;cursor:pointer;">Importer un fichier (.pdf, .txt, .md)</label>
+    <input id="shared-doc-file" type="file" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown" style="font-size:12px;" />
+    <span id="shared-doc-file-status" style="font-size:11px;color:#64748b;">Aucun fichier sélectionné</span>
+  </div>
+        <label for="shared-doc-content" style="display:block;font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Contenu textuel pour indexation RAG *</label>
     <textarea id="shared-doc-content" rows="4" placeholder="Collez ici le texte réglementaire à découper et indexer..." required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;font-family:inherit;"></textarea>
   </div>
   <div style="grid-column:1 / -1;display:flex;justify-content:space-between;align-items:center;gap:12px;">

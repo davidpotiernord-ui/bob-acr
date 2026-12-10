@@ -198,7 +198,7 @@ const btn = document.getElementById("btn-publish-shared-doc");
 const token = getProviderToken();
 if (!token) { alert("Renseignez d'abord le Token Provider en haut à droite."); return; }
 const payload = {
-module_code: document.getElementById("shared-doc-module").value.trim() || "socle_ri",
+module_code: resolveSelectedModuleCode(),
 title: document.getElementById("shared-doc-title").value.trim(),
 version: document.getElementById("shared-doc-version").value.trim() || "1.0",
 audience_scope: document.getElementById("shared-doc-audience").value.trim() || "all",
@@ -234,19 +234,79 @@ const res = await fetch("/api/provider/shared-documents/" + encodeURIComponent(d
 });
 if (!res.ok) throw new Error("HTTP " + res.status);
 await loadSharedDocuments();
+  } catch (err) {
+    alert("Erreur suppression : " + err.message);
+    delBtn.disabled = false;
+  }
+});
+
+const moduleSelect = document.getElementById("shared-doc-module");
+const moduleCustomInput = document.getElementById("shared-doc-module-custom");
+moduleSelect?.addEventListener("change", () => {
+if (!moduleCustomInput) return;
+const isCustom = moduleSelect.value === "__custom__";
+moduleCustomInput.style.display = isCustom ? "block" : "none";
+if (isCustom) moduleCustomInput.focus();
+});
+
+function resolveSelectedModuleCode() {
+if (!moduleSelect) return "socle_ri";
+if (moduleSelect.value === "__custom__") {
+return (moduleCustomInput?.value || "").trim() || "socle_ri";
+}
+return moduleSelect.value;
+}
+
+async function extractPdfText(file) {
+const pdfjsLib = window.pdfjsLib;
+if (!pdfjsLib) throw new Error("pdf.js non chargé (vérifiez l'accès réseau ou utilisez un fichier .txt/.md).");
+if (pdfjsLib.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
+pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+}
+const buf = await file.arrayBuffer();
+const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+const pages = [];
+for (let p = 1; p <= pdf.numPages; p += 1) {
+const page = await pdf.getPage(p);
+const tc = await page.getTextContent();
+const text = tc.items.map(it => ("str" in it ? it.str : "")).join(" ").replace(/\s+/g, " ").trim();
+if (text) pages.push("[Page " + p + "] " + text);
+}
+return pages.join("\n\n");
+}
+
+document.getElementById("shared-doc-file")?.addEventListener("change", async (e) => {
+const file = e.target.files?.[0];
+const fileStatus = document.getElementById("shared-doc-file-status");
+const titleInput = document.getElementById("shared-doc-title");
+const contentArea = document.getElementById("shared-doc-content");
+if (!file) return;
+if (fileStatus) { fileStatus.style.color = "#475569"; fileStatus.textContent = "Extraction du texte de " + file.name + "..."; }
+try {
+const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
+const extracted = isPdf ? await extractPdfText(file) : await file.text();
+if (!extracted || !extracted.trim()) {
+  throw new Error("Aucun texte extractible (PDF scanné en image ?).");
+}
+if (titleInput && !titleInput.value.trim()) {
+  titleInput.value = file.name.replace(/\.[^.]+$/, "");
+}
+if (contentArea) {
+  contentArea.value = extracted.trim();
+}
+if (fileStatus) {
+  fileStatus.style.color = "#15803d";
+  fileStatus.textContent = file.name + " (" + extracted.trim().length + " caractères extraits)";
+}
 } catch (err) {
-alert("Erreur suppression : " + err.message);
-delBtn.disabled = false;
+if (fileStatus) {
+  fileStatus.style.color = "#b91c1c";
+  fileStatus.textContent = "Erreur import : " + err.message;
+}
 }
 });
 
 loadSharedDocuments();
-} catch (err) {
-if (fb) { fb.style.color = "#b91c1c"; fb.textContent = "Erreur publication : " + err.message; }
-} finally {
-if (btn) btn.disabled = false;
-}
-});
 
 document.getElementById("shared-docs-tbody")?.addEventListener("click", async (e) => {
 const btn = e.target.closest(".btn-toggle-shared-status");
@@ -270,3 +330,9 @@ btn.disabled = false;
 });
 
 loadSharedDocuments();
+
+  } catch (err) {
+    alert("Erreur : " + err.message);
+    btn.disabled = false;
+  }
+});
