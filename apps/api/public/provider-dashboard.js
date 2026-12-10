@@ -268,7 +268,7 @@ async function extractPdfText(file) {
 const pdfjsLib = window.pdfjsLib;
 if (!pdfjsLib) throw new Error("pdf.js non chargé (vérifiez l'accès réseau ou utilisez un fichier .txt/.md).");
 if (pdfjsLib.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
-pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.js";
+pdfjsLib.GlobalWorkerOptions.workerSrc = "/provider-assets/vendor/pdfjs/pdf.worker.min.js";
 }
 const buf = await file.arrayBuffer();
 const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
