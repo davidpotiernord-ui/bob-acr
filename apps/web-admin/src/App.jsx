@@ -504,10 +504,61 @@ function ProviderConsoleView({ onExit }) {
 
 export default function App() {
   const referentToken = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("referent_token") : null;
+const isReferentRoute = typeof window !== "undefined" && window.location.pathname.startsWith("/referent-console");
+const [manualReferentToken, setManualReferentToken] = useState(() =>
+typeof window !== "undefined" ? window.sessionStorage?.getItem("bob_referent_token") || "" : ""
+);
+const [referentTokenDraft, setReferentTokenDraft] = useState("");
   const [providerMode, setProviderMode] = useState(() =>
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("provider") === "1" : false
   );
-  if (referentToken) return <DedicatedReferentPortal token={referentToken} apiBase={API_BASE} />;
+  if (referentToken || isReferentRoute) {
+const activeRefToken = referentToken || manualReferentToken;
+if (!activeRefToken) {
+  return (
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+      <div className="w-full max-w-md bg-white border border-slate-200 rounded-xl shadow-sm p-6 space-y-4">
+        <div className="flex items-center gap-2 text-indigo-700 font-semibold">
+          <ShieldCheck className="w-5 h-5" />
+          <span>Espace Référent Conformité — A.C.R.</span>
+        </div>
+        <p className="text-sm text-slate-600">
+          Saisissez votre jeton d&apos;accès Référent (ou ouvrez le lien transmis par votre administrateur) pour accéder à votre périmètre.
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = referentTokenDraft.trim();
+            if (!trimmed) return;
+            window.sessionStorage?.setItem("bob_referent_token", trimmed);
+            setManualReferentToken(trimmed);
+          }}
+          className="space-y-3"
+        >
+          <input
+            type="password"
+            value={referentTokenDraft}
+            onChange={(e) => setReferentTokenDraft(e.target.value)}
+            placeholder="Jeton Référent (referent_token)"
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+          <button
+            type="submit"
+            className="w-full py-2 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg"
+          >
+            Ouvrir l&apos;espace Référent
+          </button>
+        </form>
+        <div className="pt-2 border-t border-slate-100 flex justify-between text-xs text-slate-500">
+          <a href="/admin-console/" className="hover:text-indigo-600 underline">Console Admin</a>
+          <a href="/provider-console" className="hover:text-indigo-600 underline">Console Provider</a>
+        </div>
+      </div>
+    </div>
+  );
+}
+return <DedicatedReferentPortal token={activeRefToken} apiBase={API_BASE} />;
+}
   if (providerMode) return <ProviderConsoleView onExit={() => setProviderMode(false)} />;
   const [tab, setTab] = useState('referent');
   const [useSharedBase, setUseSharedBase] = useState(true);
