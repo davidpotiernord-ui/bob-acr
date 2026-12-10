@@ -148,7 +148,16 @@ router.post('/documents', async (req, res) => {
 
     if (chunks.length === 0) {
       return res.status(400).json({ status: 'error', message: 'Document content produced no chunks' });
+  }
+    const MAX_CHUNKS_PER_DOC = 120;
+    const MAX_CHUNK_CHARS = 4000;
+    if (chunks.length > MAX_CHUNKS_PER_DOC) {
+      return res.status(400).json({ status: 'error', message: `Document exceeds max chunks (${MAX_CHUNKS_PER_DOC})` });
     }
+    if (chunks.some((c) => typeof c === 'string' && c.length > MAX_CHUNK_CHARS)) {
+      return res.status(400).json({ status: 'error', message: `Chunk exceeds max length (${MAX_CHUNK_CHARS})` });
+    }
+
 
     const embeddedChunks = [];
     for (let i = 0; i < chunks.length; i += 1) {

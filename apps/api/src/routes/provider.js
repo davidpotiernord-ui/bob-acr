@@ -1,3 +1,4 @@
+const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const express = require("express");
 const crypto = require("crypto");
 const db = require("../services/db");
@@ -293,6 +294,9 @@ client.release();
 });
 
 router.patch("/shared-documents/:id/status", async (req, res) => {
+  if (!UUID_V4_REGEX.test(String(req.params.id || "").trim())) {
+    return res.status(400).json({ status: "error", message: "Identifiant invalide." });
+  }
 try {
 const { id } = req.params;
 const { status } = req.body || {};
@@ -379,6 +383,9 @@ router.get("/errors", async (req, res) => {
 });
 
 router.patch("/errors/:id/resolve", async (req, res) => {
+  if (!UUID_V4_REGEX.test(String(req.params.id || "").trim())) {
+    return res.status(400).json({ status: "error", message: "Identifiant invalide." });
+  }
   try {
     const { id } = req.params;
     const { resolved = true } = req.body || {};
@@ -403,6 +410,9 @@ router.patch("/errors/:id/resolve", async (req, res) => {
 
 
 router.patch("/tenants/:tenantId/custom-domains", async (req, res) => {
+  if (!UUID_V4_REGEX.test(String(req.params.tenantId || "").trim())) {
+    return res.status(400).json({ status: "error", message: "Identifiant tenant invalide." });
+  }
   try {
     await ensureProviderSchema();
     const { tenantId } = req.params;

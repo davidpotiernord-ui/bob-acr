@@ -13,7 +13,7 @@ const SCOPE_LABELS = {
   sapin_ii: "Sapin II & Éthique",
   lcb_ft: "LCB-FT & Conformité financière",
 };
-const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 let schemaReadyPromise = null;
 function ensureAdminSchema() {

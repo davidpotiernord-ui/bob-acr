@@ -1,3 +1,4 @@
+const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const { logProviderError } = require('../services/errorLogger');
 const express = require("express");
 const crypto = require("crypto");
@@ -463,6 +464,9 @@ router.post("/escalations/status", async (req, res) => {
 });
 
 router.post("/escalations/:queryId/acknowledge", async (req, res) => {
+  if (!UUID_V4_REGEX.test(String(req.params.queryId || "").trim())) {
+    return res.status(400).json({ status: "error", message: "Identifiant d'escalade invalide." });
+  }
   await ensureEscalationColumns();
   const client = await db.pool.connect();
   try {

@@ -1,3 +1,4 @@
+const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const { logProviderError } = require('../services/errorLogger');
 const express = require("express");
 const db = require("../services/db");
@@ -241,6 +242,9 @@ router.post("/local-users", tenantAuth, async (req, res) => {
 });
 
 router.patch("/local-users/:userId", tenantAuth, async (req, res) => {
+  if (!UUID_V4_REGEX.test(String(req.params.userId || "").trim())) {
+    return res.status(400).json({ status: "error", message: "Identifiant utilisateur invalide." });
+  }
   try {
     if (!canManageLocalUsers(req)) {
       return res.status(403).json({ error: "Droits administrateur requis" });
@@ -288,6 +292,9 @@ router.patch("/local-users/:userId", tenantAuth, async (req, res) => {
 });
 
 router.post("/local-users/:userId/reset-password", tenantAuth, async (req, res) => {
+  if (!UUID_V4_REGEX.test(String(req.params.userId || "").trim())) {
+    return res.status(400).json({ status: "error", message: "Identifiant utilisateur invalide." });
+  }
   try {
     if (!canManageLocalUsers(req)) {
       return res.status(403).json({ error: "Droits administrateur requis" });
