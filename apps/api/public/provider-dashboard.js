@@ -218,7 +218,14 @@ if (!res.ok) throw new Error(body.error || ("HTTP " + res.status));
 document.getElementById("shared-doc-title").value = "";
 document.getElementById("shared-doc-content").value = "";
 if (fb) { fb.style.color = "#15803d"; fb.textContent = "Document publié et indexé (" + (body.chunks_count ?? "OK") + " chunks)."; }
-await 
+  await loadSharedDocuments();
+} catch (err) {
+  if (fb) { fb.style.color = "#b91c1c"; fb.textContent = "Erreur publication : " + err.message; }
+} finally {
+  if (btn) btn.disabled = false;
+}
+});
+
 document.getElementById("shared-docs-tbody")?.addEventListener("click", async (e) => {
 const delBtn = e.target.closest(".btn-delete-shared-doc");
 if (!delBtn) return;
@@ -331,8 +338,3 @@ btn.disabled = false;
 
 loadSharedDocuments();
 
-  } catch (err) {
-    alert("Erreur : " + err.message);
-    btn.disabled = false;
-  }
-});
