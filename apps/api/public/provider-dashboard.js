@@ -59,13 +59,35 @@ function renderAll(data, isMock) {
     `<li><strong>Domaines custom actifs :</strong> ${customTotal} domaine(s) sur mesure déployé(s).</li>`;
   renderTenants();
 }
-function renderTenants() {
+function getFilteredTenants() {
   const q = document.getElementById("search-input").value.toLowerCase();
   const plan = document.getElementById("plan-filter").value;
   const sort = document.getElementById("sort-select").value;
-  const list = (currentData.tenants || [])
+  return (currentData.tenants || [])
     .filter(t => (t.client_name.toLowerCase().includes(q) || t.slug.toLowerCase().includes(q)) && (plan === "all" || t.plan_tier === plan))
     .sort((a, b) => Number(b[sort] || 0) - Number(a[sort] || 0));
+}
+function csvCell(v) {
+  let s = String(v ?? "");
+  if (/^[=+\-@]/.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+function exportTenantsCsv() {
+  const rows = getFilteredTenants();
+  const headers = ["Client","Slug","Offre","Domaines actifs","Domaines standard","Domaines custom","Quota illimite","Users actifs 30j","Users total","Requetes 30j","Requetes totales","Emargements","Stockage Mo","Docs indexes","Cout LLM EUR","Tokens total","Derniere activite"];
+  const lines = [headers.map(csvCell).join(";")].concat(rows.map(t => [t.client_name,t.slug,t.plan_tier,t.total_active_domains,t.standard_domains,t.custom_domains,t.unlimited_custom_domains?"oui":"non",t.active_users_30d,t.total_users,t.queries_30d,t.total_queries,t.total_acknowledgments,t.storage_mb,t.indexed_docs,Number(t.llm_cost_eur||0).toFixed(2),Number(t.total_tokens||0),t.last_activity_at||""].map(csvCell).join(";")));
+  const blob = new Blob(["﻿" + lines.join("\\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "bob-acr-clients-" + new Date().toISOString().slice(0,10) + ".csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function renderTenants() {
+  const list = getFilteredTenants();
   document.getElementById("table-title").textContent = "Détail par Client (" + list.length + ")";
   document.getElementById("tenants-tbody").innerHTML = list.map(t => {
     const silent = isSilent(t.last_activity_at);
@@ -94,6 +116,7 @@ document.getElementById("search-input").addEventListener("input", renderTenants)
 document.getElementById("plan-filter").addEventListener("change", renderTenants);
 document.getElementById("sort-select").addEventListener("change", renderTenants);
 loadStats(false);
+document.getElementById("btn-export-csv")?.addEventListener("click", exportTenantsCsv);
 
 document.getElementById("tenants-tbody").addEventListener("click", async (e) => {
   const btn = e.target.closest(".btn-unlimited");
