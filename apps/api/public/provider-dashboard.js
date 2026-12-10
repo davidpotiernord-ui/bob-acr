@@ -141,3 +141,110 @@ document.getElementById("tenants-tbody").addEventListener("click", async (e) => 
     setTimeout(() => { btn.disabled = false; }, 800);
   }
 });
+
+
+function escHtml(s) {
+return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function getProviderToken() {
+const el = document.getElementById("provider-token-input") || document.querySelector('input[type="password"], input[id*="token"]');
+return el ? el.value.trim() : "";
+}
+async function loadSharedDocuments() {
+const tbody = document.getElementById("shared-docs-tbody");
+const fb = document.getElementById("shared-doc-feedback");
+if (!tbody) return;
+const token = getProviderToken();
+if (!token) {
+tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;">Renseignez le Token Provider pour charger le socle mutualisé.</td></tr>';
+return;
+}
+try {
+const res = await fetch("/api/provider/shared-documents", {
+  headers: { Authorization: "Bearer " + token }
+});
+if (!res.ok) throw new Error("HTTP " + res.status);
+const data = await res.json();
+const docs = data.documents || [];
+if (!docs.length) {
+  tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;">Aucun document dans le socle mutualisé.</td></tr>';
+  return;
+}
+tbody.innerHTML = docs.map(d => {
+  const nextStatus = d.status === "published" ? "archived" : "published";
+  const nextLabel = d.status === "published" ? "Archiver" : "Publier";
+  return '<tr>' +
+    '<td><strong>' + escHtml(d.title) + '</strong><br><span style="font-size:11px;color:#64748b;">' + escHtml(String(d.sha256_hash || "").slice(0, 12)) + '</span></td>' +
+    '<td>' + escHtml(d.module_code) + '</td>' +
+    '<td>' + escHtml(d.version) + '</td>' +
+    '<td>' + escHtml(d.audience_scope || "all") + '</td>' +
+    '<td>' + escHtml(d.status) + '</td>' +
+    '<td class="right">' + Number(d.chunks_count || 0) + '</td>' +
+    '<td class="right"><button type="button" class="btn-toggle-shared-status" data-doc-id="' + escHtml(d.id) + '" data-next-status="' + nextStatus + '" style="padding:4px 8px;border-radius:5px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:11px;font-weight:600;cursor:pointer;">' + nextLabel + '</button></td>' +
+    '</tr>';
+}).join("");
+} catch (err) {
+tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#b91c1c;">Erreur chargement socle : ' + escHtml(err.message) + '</td></tr>';
+if (fb) fb.textContent = err.message;
+}
+}
+
+document.getElementById("btn-reload-shared-docs")?.addEventListener("click", loadSharedDocuments);
+
+document.getElementById("shared-doc-form")?.addEventListener("submit", async (e) => {
+e.preventDefault();
+const fb = document.getElementById("shared-doc-feedback");
+const btn = document.getElementById("btn-publish-shared-doc");
+const token = getProviderToken();
+if (!token) { alert("Renseignez d'abord le Token Provider en haut à droite."); return; }
+const payload = {
+module_code: document.getElementById("shared-doc-module").value.trim() || "socle_ri",
+title: document.getElementById("shared-doc-title").value.trim(),
+version: document.getElementById("shared-doc-version").value.trim() || "1.0",
+audience_scope: document.getElementById("shared-doc-audience").value.trim() || "all",
+status: document.getElementById("shared-doc-status").value,
+content: document.getElementById("shared-doc-content").value.trim()
+};
+if (btn) btn.disabled = true;
+if (fb) { fb.style.color = "#475569"; fb.textContent = "Publication et indexation en cours..."; }
+try {
+const res = await fetch("/api/provider/shared-documents", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+  body: JSON.stringify(payload)
+});
+const body = await res.json().catch(() => ({}));
+if (!res.ok) throw new Error(body.error || ("HTTP " + res.status));
+document.getElementById("shared-doc-title").value = "";
+document.getElementById("shared-doc-content").value = "";
+if (fb) { fb.style.color = "#15803d"; fb.textContent = "Document publié et indexé (" + (body.chunks_count ?? "OK") + " chunks)."; }
+await loadSharedDocuments();
+} catch (err) {
+if (fb) { fb.style.color = "#b91c1c"; fb.textContent = "Erreur publication : " + err.message; }
+} finally {
+if (btn) btn.disabled = false;
+}
+});
+
+document.getElementById("shared-docs-tbody")?.addEventListener("click", async (e) => {
+const btn = e.target.closest(".btn-toggle-shared-status");
+if (!btn) return;
+const token = getProviderToken();
+if (!token) { alert("Renseignez d'abord le Token Provider en haut à droite."); return; }
+btn.disabled = true;
+try {
+const res = await fetch("/api/provider/shared-documents/" + encodeURIComponent(btn.dataset.docId) + "/status", {
+  method: "PATCH",
+  headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+  body: JSON.stringify({ status: btn.dataset.nextStatus })
+});
+if (!res.ok) throw new Error("HTTP " + res.status);
+await loadSharedDocuments();
+} catch (err) {
+alert("Erreur changement statut : " + err.message);
+} finally {
+btn.disabled = false;
+}
+});
+
+loadSharedDocuments();

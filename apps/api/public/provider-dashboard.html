@@ -149,6 +149,71 @@
     </div>
   </section>
 
+  
+<section id="shared-docs-section" style="margin-top:24px;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:18px;">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
+  <div>
+    <h2 style="margin:0;font-size:16px;color:#0f172a;">Socle mutualisé (Documents partagés RAG)</h2>
+    <p style="margin:4px 0 0;font-size:12px;color:#64748b;">Publiez ou mettez à jour les documents réglementaires mutualisés indexés pour les tenants.</p>
+  </div>
+  <button id="btn-reload-shared-docs" type="button" style="padding:6px 12px;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;font-size:12px;font-weight:600;cursor:pointer;">Actualiser le socle</button>
+</div>
+
+<form id="shared-doc-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;">
+  <div>
+    <label for="shared-doc-module" style="display:block;font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Code module</label>
+    <input id="shared-doc-module" type="text" value="socle_ri" required style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
+  </div>
+  <div>
+    <label for="shared-doc-title" style="display:block;font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Titre du document *</label>
+    <input id="shared-doc-title" type="text" placeholder="Ex. Règlement intérieur type 2026" required style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
+  </div>
+  <div>
+    <label for="shared-doc-version" style="display:block;font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Version</label>
+    <input id="shared-doc-version" type="text" value="1.0" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
+  </div>
+  <div>
+    <label for="shared-doc-audience" style="display:block;font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Périmètre (audience)</label>
+    <input id="shared-doc-audience" type="text" value="all" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
+  </div>
+  <div>
+    <label for="shared-doc-status" style="display:block;font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Statut</label>
+    <select id="shared-doc-status" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;background:#ffffff;">
+      <option value="published">published</option>
+      <option value="draft">draft</option>
+      <option value="archived">archived</option>
+    </select>
+  </div>
+  <div style="grid-column:1 / -1;">
+    <label for="shared-doc-content" style="display:block;font-size:11px;font-weight:600;color:#475569;margin-bottom:4px;">Contenu textuel pour indexation RAG *</label>
+    <textarea id="shared-doc-content" rows="4" placeholder="Collez ici le texte réglementaire à découper et indexer..." required style="width:100%;padding:8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;font-family:inherit;"></textarea>
+  </div>
+  <div style="grid-column:1 / -1;display:flex;justify-content:space-between;align-items:center;gap:12px;">
+    <span id="shared-doc-feedback" style="font-size:12px;color:#475569;"></span>
+    <button id="btn-publish-shared-doc" type="submit" style="padding:7px 14px;border-radius:6px;border:none;background:#0f172a;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;">Publier dans le socle</button>
+  </div>
+</form>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Titre</th>
+        <th>Module</th>
+        <th>Version</th>
+        <th>Périmètre</th>
+        <th>Statut</th>
+        <th class="right">Chunks</th>
+        <th class="right">Action</th>
+      </tr>
+    </thead>
+    <tbody id="shared-docs-tbody">
+      <tr><td colspan="7" style="text-align:center;color:#64748b;">Chargement des documents mutualisés...</td></tr>
+    </tbody>
+  </table>
+</div>
+</section>
+
   <script src="/provider-assets/provider-dashboard.js"></script>
 </body>
 </html>
