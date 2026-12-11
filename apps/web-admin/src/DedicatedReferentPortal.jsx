@@ -24,8 +24,6 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
   const [escStatusFilter, setEscStatusFilter] = useState("open");
   const [drafts, setDrafts] = useState({});
   const [savingId, setSavingId] = useState("");
-  const [escalationFilter, setEscalationFilter] = useState("all");
-  const [hideTestItems, setHideTestItems] = useState(true);
   const [feedback, setFeedback] = useState("");
   const [pushType, setPushType] = useState("acknowledgment");
   const [pushScope, setPushScope] = useState("");
@@ -37,22 +35,6 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
   const [pushSending, setPushSending] = useState(false);
 
   const headers = useMemo(() => ({ "Content-Type": "application/json", "x-referent-token": token }), [token]);
-
-  const isTestEscalation = (item) => {
-    const txt = String(item?.question || item?.prompt || item?.title || "");
-    return /e2e test/i.test(txt) || txt.includes("» et vérifier l'affichage de la réponse");
-  };
-  const isAnsweredEscalation = (item) => Boolean(item?.referent_answer || item?.answer || item?.answered_at);
-  const rawEscalations = Array.isArray(data?.escalations) ? data.escalations : [];
-  const visibleEscalations = rawEscalations.filter((item) => {
-    if (hideTestItems && isTestEscalation(item)) return false;
-    if (escalationFilter === "open") return !isAnsweredEscalation(item);
-    if (escalationFilter === "answered") return isAnsweredEscalation(item);
-    return true;
-  });
-  const openEscalationsCount = rawEscalations.filter((i) => !hideTestItems ? !isAnsweredEscalation(i) : (!isTestEscalation(i) && !isAnsweredEscalation(i))).length;
-  const docsCount = Array.isArray(data?.documents) ? data.documents.length : 0;
-  const acksCount = Array.isArray(data?.acknowledgments) ? data.acknowledgments.length : 0;
 
   const loadPortal = async () => {
     setLoading(true);
