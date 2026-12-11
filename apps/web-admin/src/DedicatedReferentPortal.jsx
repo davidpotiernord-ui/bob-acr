@@ -24,6 +24,8 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
   const [escStatusFilter, setEscStatusFilter] = useState("open");
   const [drafts, setDrafts] = useState({});
   const [savingId, setSavingId] = useState("");
+  const [escalationFilter, setEscalationFilter] = useState("all");
+  const [hideTestItems, setHideTestItems] = useState(true);
   const [feedback, setFeedback] = useState("");
   const [pushType, setPushType] = useState("acknowledgment");
   const [pushScope, setPushScope] = useState("");
@@ -35,6 +37,13 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
   const [pushSending, setPushSending] = useState(false);
 
   const headers = useMemo(() => ({ "Content-Type": "application/json", "x-referent-token": token }), [token]);
+
+  const isTestEscalation = (item) => {
+    const txt = String(item?.question || item?.prompt || item?.title || "");
+    return /e2e test/i.test(txt) || txt.includes("» et vérifier l'affichage de la réponse");
+  };
+  const isAnsweredEscalation = (item) => Boolean(item?.referent_answer || item?.answer || item?.answered_at);
+  const rawEscalations = Array.isArray(data?.escalations) ? data.escalations : [];
 
   const loadPortal = async () => {
     setLoading(true);
@@ -230,13 +239,47 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
         </div>
       </div>
       <div className="flex gap-2 flex-wrap">
-        {["escalations", "documents", "acknowledgments", ...(ref.canPush ? ["push"] : [])].map((t) => (
-          <button key={t} type="button" onClick={() => setActiveTab(t)} className="px-3 py-1.5 rounded-lg border text-sm bg-white">
-            {t}
+        {[
+          { id: "escalations", label: `Questions terrain (${rawEscalations.filter((i) => (!hideTestItems || !isTestEscalation(i)) && !isAnsweredEscalation(i)).length})` },
+          { id: "documents", label: `Documents (${Array.isArray(data?.documents) ? data.documents.length : 0})` },
+          { id: "acknowledgments", label: `Émargements (${Array.isArray(data?.acknowledgments) ? data.acknowledgments.length : 0})` },
+          ...(ref?.canPush ? [{ id: "push", label: "Diffusion / Micro-question" }] : []),
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setActiveTab(tab.id)}
+            className={`px-3 py-1.5 rounded-lg border text-sm ${activeTab === tab.id ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-800"}`}
+          >
+            {tab.label}
           </button>
         ))}
       </div>
-      {activeTab === "escalations" && escs.map((e) => (
+      {activeTab === "escalations" && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            {[
+              { id: "all", label: `Toutes (${rawEscalations.filter((i) => !hideTestItems || !isTestEscalation(i)).length})` },
+              { id: "open", label: `À traiter (${rawEscalations.filter((i) => (!hideTestItems || !isTestEscalation(i)) && !isAnsweredEscalation(i)).length})` },
+              { id: "answered", label: `Traitées (${rawEscalations.filter((i) => (!hideTestItems || !isTestEscalation(i)) && isAnsweredEscalation(i)).length})` },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setEscalationFilter(f.id)}
+                className={`px-3 py-1 rounded-lg border text-xs font-medium ${escalationFilter === f.id ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-700"}`}
+              >
+                {f.label}
+              </button>
+            ))}
+            <label className="ml-auto flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
+              <input type="checkbox" checked={hideTestItems} onChange={(e) => setHideTestItems(e.target.checked)} />
+              Masquer cartes de test / tronquées
+            </label>
+          </div>
+          {escs
+            .filter((e) => (!hideTestItems || !isTestEscalation(e)) && (escalationFilter === "all" || (escalationFilter === "open" && !isAnsweredEscalation(e)) || (escalationFilter === "answered" && isAnsweredEscalation(e))))
+            .map((e) => (
         <div key={e.id} className="bg-white border rounded-xl p-4 space-y-2">
           <div className="flex justify-between items-start gap-2"><p className="font-medium">{e.question_topic || "Escalade"}</p><span className="text-xs text-slate-500 shrink-0">Reçue le {e.created_at ? new Date(e.created_at).toLocaleString("fr-FR") : "—"}</span></div>
           {e.referent_answer ? (
@@ -257,7 +300,9 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
             <p className="text-xs text-slate-400">Lecture seule</p>
           )}
         </div>
-      ))}
+          ))}
+        </div>
+      )}
       {activeTab === "documents" && (
         <div className="bg-white border rounded-xl p-4 space-y-2">
           {docs.map((d) => (
