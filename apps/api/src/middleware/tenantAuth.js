@@ -10,8 +10,22 @@ function extractBearerOrApiKey(req) {
   return null;
 }
 async function runQuery(text, params) {
+  if (db && db.pool && typeof db.pool.connect === "function") {
+    const c = await db.pool.connect();
+    try {
+      await c.query("BEGIN");
+      await c.query("SELECT set_config('app.provider_mode', 'on', true)");
+      const res = await c.query(text, params);
+      await c.query("COMMIT");
+      return res;
+    } catch (e) {
+      await c.query("ROLLBACK").catch(() => {});
+      throw e;
+    } finally {
+      c.release();
+    }
+  }
   if (db && typeof db.query === "function") return db.query(text, params);
-  if (db && db.pool && typeof db.pool.query === "function") return db.pool.query(text, params);
   throw new Error("Pool PostgreSQL indisponible");
 }
 async function updateApiKeyLastUsed(tenantId, keyId) {
