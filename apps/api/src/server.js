@@ -70,7 +70,7 @@ const authRateLimiter = createRateLimiter({
 
 const queryRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
-  max: 60,
+  max: 300,
   keyFn: (req) => `query:${req.tenant?.id || req.ip || "unknown"}`,
   message: "Limite de requêtes RAG atteinte. Réessayez dans une minute.",
 });
@@ -128,7 +128,7 @@ app.get("/referent-console/*", (req, res) => {
 
 app.get("/provider-console", (req, res) => { res.setHeader("Cache-Control", "no-store"); return res.sendFile(path.join(__dirname, "../public/provider-dashboard.html")); });
 app.use("/api/provider", providerAuth, providerRoute);
-app.use("/api", tenantAuth, queryRateLimiter, queryRoute); app.use("/api", tenantAuth, documentsRoute); app.use("/api", tenantAuth, acknowledgmentsRoute); app.use("/api", tenantAuth, tenantAuth.requireAdminRole, adminRoute);
+app.use("/api/query", tenantAuth, queryRateLimiter); app.use("/api", tenantAuth, queryRoute); app.use("/api", tenantAuth, documentsRoute); app.use("/api", tenantAuth, acknowledgmentsRoute); app.use("/api", tenantAuth, tenantAuth.requireAdminRole, adminRoute);
 app.use(async (err, req, res, next) => {
   console.error("[Express Error]", err);
   await logProviderError({

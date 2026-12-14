@@ -524,27 +524,7 @@ export function ReferentTabContent({
                 className="border border-slate-200 rounded-xl p-4 space-y-2.5 bg-slate-50/50"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {gov.roleMeta.canWrite && (
-                      <button
-                        type="button"
-                        disabled={gov.rotatingRefId === ref.id}
-                        onClick={() => gov.handleRotateReferentToken(ref)}
-                        className="text-[11px] text-emerald-700 hover:text-emerald-900 px-2 py-1 rounded border border-emerald-200 bg-white inline-flex items-center gap-1 font-medium"
-                      >
-                        {gov.rotatingRefId === ref.id ? "Génération..." : "Régénérer & copier le lien"}
-                      </button>
-                    )}
-                    {gov.generatedLinks?.[ref.id] && (
-                      <a
-                        href={gov.generatedLinks[ref.id]}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-[11px] text-sky-700 hover:text-sky-900 px-2 py-1 rounded border border-sky-200 bg-white font-medium"
-                      >
-                        Ouvrir
-                      </a>
-                    )}
+                  <div className="flex items-center gap-2">
                     <span className="font-semibold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
                       {getScopeShort(esc.module_code)}
                     </span>
@@ -735,6 +715,26 @@ export function ReferentTabContent({
                     )}
                   </div>
                   <div className="flex items-center gap-2">
+                    {gov.roleMeta.canWrite && (
+                      <button
+                        type="button"
+                        disabled={gov.rotatingRefId === ref.id}
+                        onClick={() => gov.handleRotateReferentToken(ref)}
+                        className="text-[11px] text-emerald-700 hover:text-emerald-900 px-2 py-1 rounded border border-emerald-200 bg-white inline-flex items-center gap-1 font-medium"
+                      >
+                        {gov.rotatingRefId === ref.id ? "Génération..." : "Régénérer & copier le lien"}
+                      </button>
+                    )}
+                    {gov.generatedLinks?.[ref.id] && (
+                      <a
+                        href={gov.generatedLinks[ref.id]}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-sky-700 hover:text-sky-900 px-2 py-1 rounded border border-sky-200 bg-white font-medium"
+                      >
+                        Ouvrir
+                      </a>
+                    )}
                     {ref.email && gov.roleMeta.canWrite && (
                       <button
                         type="button"
