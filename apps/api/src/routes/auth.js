@@ -5,6 +5,22 @@ const db = require("../services/db");
 const tenantAuth = require("../middleware/tenantAuth");
 const { ADMIN_USER_ROLES, sha256, hashPassword, verifyPassword, signOAuthState, verifyOAuthState, decodeJwtPayload, resolveOidcEndpoints, createUserSession, findTenantByEmailDomain } = require("../services/authService");
 const router = express.Router();
+async function withTenantClient(tenantId, fn) {
+  if (!tenantId) throw new Error("tenantId requis pour le contexte RLS");
+  const client = await db.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [String(tenantId)]);
+    const out = await fn(client);
+    await client.query("COMMIT");
+    return out;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
 function getPublicApiUrl(req) { if (process.env.API_PUBLIC_URL) return process.env.API_PUBLIC_URL.replace(/\/$/, ""); return (req.headers["x-forwarded-proto"] || req.protocol || "https") + "://" + req.get("host"); }
 function getDefaultRedirectUrl() {
   if (process.env.ADMIN_APP_URL) return process.env.ADMIN_APP_URL.replace(/\/$/, "");
@@ -57,7 +73,7 @@ router.post("/discover", async (req, res) => { try { const email = String(req.bo
       endpoint: `${req.method} ${req.originalUrl || req.path}`,
       recommendedAction: 'Vérifier Issuer URL, Client ID/Secret OIDC et domaines autorisés du tenant.',
     }); console.error("Erreur POST /auth/discover:", err); return res.status(500).json({ error: "Erreur détection mode authentification" }); } });
-router.post("/login", async (req, res) => { try { const email = String(req.body?.email || "").trim().toLowerCase(); const password = String(req.body?.password || ""); if (!email || !password) return res.status(400).json({ error: "Email et mot de passe requis" }); const tenant = await findTenantByEmailDomain(email); if (!tenant) return res.status(401).json({ error: "Identifiants invalides" }); if (tenant.auth_mode === "sso") return res.status(403).json({ error: "Connexion SSO imposée pour cette organisation", mode: "sso" }); const { rows } = await db.query("SELECT id, tenant_id, email, full_name, role, password_hash, is_active FROM users WHERE tenant_id = $1 AND LOWER(email) = $2 LIMIT 1", [tenant.id, email]); const user = rows[0]; if (!user || !user.is_active || !verifyPassword(password, user.password_hash)) return res.status(401).json({ error: "Identifiants invalides" }); await db.query("UPDATE users SET last_login_at = NOW() WHERE id = $1", [user.id]); const session = await createUserSession({ tenantId: tenant.id, userId: user.id, authMethod: "local_email" }); return res.json({ token: session.token, expiresAt: session.expiresAt, user: { id: user.id, email: user.email, fullName: user.full_name, role: user.role, tenantId: tenant.id, tenantName: tenant.name } }); } catch (err) { console.error("Erreur POST /auth/login:", err); return res.status(500).json({ error: "Erreur connexion" }); } });
+router.post("/login", async (req, res) => { try { const email = String(req.body?.email || "").trim().toLowerCase(); const password = String(req.body?.password || ""); if (!email || !password) return res.status(400).json({ error: "Email et mot de passe requis" }); const tenant = await findTenantByEmailDomain(email); if (!tenant) return res.status(401).json({ error: "Identifiants invalides" }); if (tenant.auth_mode === "sso") return res.status(403).json({ error: "Connexion SSO imposée pour cette organisation", mode: "sso" }); const user = await withTenantClient(tenant.id, async (client) => { const { rows } = await client.query("SELECT id, tenant_id, email, full_name, role, password_hash, is_active FROM users WHERE tenant_id = $1 AND LOWER(email) = $2 LIMIT 1", [tenant.id, email]); const u = rows[0]; if (!u || !u.is_active || !verifyPassword(password, u.password_hash)) return null; await client.query("UPDATE users SET last_login_at = NOW() WHERE id = $1", [u.id]); return u; }); if (!user) return res.status(401).json({ error: "Identifiants invalides" }); const session = await createUserSession({ tenantId: tenant.id, userId: user.id, authMethod: "local_email" }); return res.json({ token: session.token, expiresAt: session.expiresAt, user: { id: user.id, email: user.email, fullName: user.full_name, role: user.role, tenantId: tenant.id, tenantName: tenant.name } }); } catch (err) { console.error("Erreur POST /auth/login:", err); return res.status(500).json({ error: "Erreur connexion" }); } });
 router.get("/sso/login", async (req, res) => { try { const tenantId = String(req.query.tenantId || "").trim(); const loginHint = String(req.query.email || "").trim(); const redirectUri = sanitizeRedirectUri(req.query.redirectUri); if (!tenantId) return res.status(400).json({ error: "tenantId requis" }); const { rows } = await db.query("SELECT id, name, auth_mode, sso_issuer_url, sso_client_id, sso_authorize_url, sso_token_url, sso_userinfo_url, sso_scopes FROM tenants WHERE id = $1 LIMIT 1", [tenantId]); const tenant = rows[0]; if (!tenant || tenant.auth_mode !== "sso") return res.status(400).json({ error: "SSO non activé" }); if (!tenant.sso_client_id) return res.status(500).json({ error: "sso_client_id manquant" }); const oidc = await resolveOidcEndpoints(tenant); const authUrl = new URL(oidc.authorization_endpoint); authUrl.searchParams.set("client_id", tenant.sso_client_id); authUrl.searchParams.set("response_type", "code"); authUrl.searchParams.set("scope", tenant.sso_scopes || "openid profile email"); authUrl.searchParams.set("redirect_uri", getPublicApiUrl(req) + "/auth/sso/callback"); authUrl.searchParams.set("state", signOAuthState({ tenantId: tenant.id, redirectUri })); if (loginHint) authUrl.searchParams.set("login_hint", loginHint); return res.redirect(authUrl.toString()); } catch (err) { await logProviderError({ tenantId: req.query?.tenantId || null, category: "sso_auth", severity: "error", errorCode: "OIDC_LOGIN_INIT_FAIL", httpStatus: 500, summary: err.message || "Erreur initialisation SSO", endpoint: "GET /auth/sso/login", recommendedAction: "Vérifier l'accessibilité de /.well-known/openid-configuration sur sso_issuer_url." });
 console.error("Erreur GET /auth/sso/login:", err); return res.status(500).json({ error: err.message || "Erreur initialisation SSO" }); } });
 router.get("/sso/callback", async (req, res) => { try { const code = String(req.query.code || ""); const stateData = verifyOAuthState(String(req.query.state || "")); if (!code || !stateData?.tenantId) return res.status(400).json({ error: "Paramètres SSO invalides ou expirés" }); const { rows: tRows } = await db.query("SELECT id, name, auth_mode, allowed_email_domains, sso_issuer_url, sso_client_id, sso_client_secret, sso_authorize_url, sso_token_url, sso_userinfo_url FROM tenants WHERE id = $1 LIMIT 1", [stateData.tenantId]); const tenant = tRows[0]; if (!tenant || tenant.auth_mode !== "sso") return res.status(403).json({ error: "Tenant SSO invalide" }); const oidc = await resolveOidcEndpoints(tenant); const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: getPublicApiUrl(req) + "/auth/sso/callback", client_id: tenant.sso_client_id }); if (tenant.sso_client_secret) body.set("client_secret", tenant.sso_client_secret); const tResp = await fetch(oidc.token_endpoint, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() }); if (!tResp.ok) {
@@ -73,7 +89,7 @@ if (audList.length > 0 && !audList.includes(tenant.sso_client_id)) {
   await logProviderError({ tenantId: tenant.id, category: "sso_auth", severity: "error", errorCode: "OIDC_AUDIENCE_MISMATCH", httpStatus: 401, summary: "L'audience (aud) de l'ID token ne correspond pas au sso_client_id configuré.", endpoint: "GET /auth/sso/callback", recommendedAction: "Comparer l'Application (client) ID dans l'IdP et dans Paramètres > SSO du tenant." });
   return res.status(401).json({ error: "Audience OIDC invalide" });
 }
-const subjectId = String(claims.sub || "").trim(); const email = String(claims.email || claims.preferred_username || claims.upn || "").trim().toLowerCase(); const fullName = String(claims.name || ((claims.given_name || "") + " " + (claims.family_name || ""))).trim() || email; if (!subjectId || !email.includes("@")) return res.status(401).json({ error: "Identité SSO incomplète" }); const domain = email.split("@")[1]; if (Array.isArray(tenant.allowed_email_domains) && tenant.allowed_email_domains.length > 0 && !tenant.allowed_email_domains.includes(domain)) { return res.status(403).json({ error: "Domaine email non autorisé" }); } const { rows: uRows } = await db.query("INSERT INTO users (tenant_id, sso_subject_id, email, full_name, auth_provider, is_active, last_login_at) VALUES ($1, $2, $3, $4, 'sso', TRUE, NOW()) ON CONFLICT (tenant_id, sso_subject_id) DO UPDATE SET email = EXCLUDED.email, full_name = COALESCE(NULLIF(EXCLUDED.full_name, ''), users.full_name), last_login_at = NOW() RETURNING id, email, full_name, role, is_active", [tenant.id, subjectId, email, fullName]); const user = uRows[0]; if (!user || !user.is_active) return res.status(403).json({ error: "Compte désactivé" }); const session = await createUserSession({ tenantId: tenant.id, userId: user.id, authMethod: "sso" }); const targetUrl = new URL(sanitizeRedirectUri(stateData.redirectUri)); targetUrl.hash = "bob_token=" + encodeURIComponent(session.token); return res.redirect(targetUrl.toString()); } catch (err) { console.error("Erreur GET /auth/sso/callback:", err); return res.status(500).json({ error: "Erreur retour SSO" }); } });
+const subjectId = String(claims.sub || "").trim(); const email = String(claims.email || claims.preferred_username || claims.upn || "").trim().toLowerCase(); const fullName = String(claims.name || ((claims.given_name || "") + " " + (claims.family_name || ""))).trim() || email; if (!subjectId || !email.includes("@")) return res.status(401).json({ error: "Identité SSO incomplète" }); const domain = email.split("@")[1]; if (Array.isArray(tenant.allowed_email_domains) && tenant.allowed_email_domains.length > 0 && !tenant.allowed_email_domains.includes(domain)) { return res.status(403).json({ error: "Domaine email non autorisé" }); } const { rows: uRows } = await withTenantClient(tenant.id, (client) => client.query("INSERT INTO users (tenant_id, sso_subject_id, email, full_name, auth_provider, is_active, last_login_at) VALUES ($1, $2, $3, $4, 'sso', TRUE, NOW()) ON CONFLICT (tenant_id, sso_subject_id) DO UPDATE SET email = EXCLUDED.email, full_name = COALESCE(NULLIF(EXCLUDED.full_name, ''), users.full_name), last_login_at = NOW() RETURNING id, email, full_name, role, is_active", [tenant.id, subjectId, email, fullName])); const user = uRows[0]; if (!user || !user.is_active) return res.status(403).json({ error: "Compte désactivé" }); const session = await createUserSession({ tenantId: tenant.id, userId: user.id, authMethod: "sso" }); const targetUrl = new URL(sanitizeRedirectUri(stateData.redirectUri)); targetUrl.hash = "bob_token=" + encodeURIComponent(session.token); return res.redirect(targetUrl.toString()); } catch (err) { console.error("Erreur GET /auth/sso/callback:", err); return res.status(500).json({ error: "Erreur retour SSO" }); } });
 router.get("/me", tenantAuth, async (req, res) => {
   const client = await db.pool.connect();
   try {
@@ -133,10 +149,10 @@ router.get("/tenant-config", tenantAuth, async (req, res) => {
   try {
     const role = req.user?.role || req.apiKeyRole || "";
     if (role && !["admin", "admin_rh", "owner"].includes(String(role).toLowerCase())) return res.status(403).json({ error: "Droits administrateur requis" });
-    const { rows } = await db.query(
+    const { rows } = await withTenantClient(req.tenant.id, (client) => client.query(
       "SELECT id, name, slug, auth_mode, allowed_email_domains, sso_provider, sso_issuer_url, sso_client_id, COALESCE(use_shared_base, true) AS use_shared_base, (sso_client_secret IS NOT NULL AND sso_client_secret <> '') AS has_client_secret FROM tenants WHERE id = $1 LIMIT 1",
       [req.tenant.id]
-    );
+    ));
     if (!rows[0]) return res.status(404).json({ error: "Tenant introuvable" });
     return res.json({ tenant: rows[0] });
   } catch (err) {
@@ -172,7 +188,7 @@ router.put("/tenant-config", tenantAuth, async (req, res) => {
     }
     sql += " WHERE id = $7 RETURNING id, name, slug, auth_mode, allowed_email_domains, sso_provider, sso_issuer_url, sso_client_id, COALESCE(use_shared_base, true) AS use_shared_base, (sso_client_secret IS NOT NULL AND sso_client_secret <> '') AS has_client_secret";
 
-    const { rows } = await db.query(sql, params);
+    const { rows } = await withTenantClient(req.tenant.id, (client) => client.query(sql, params));
     return res.json({ status: "ok", tenant: rows[0] });
   } catch (err) {
     console.error("Erreur PUT /auth/tenant-config:", err);
@@ -192,10 +208,10 @@ router.get("/local-users", tenantAuth, async (req, res) => {
       return res.status(403).json({ error: "Droits administrateur requis" });
     }
     const tenantId = req.tenantId || req.tenant?.id;
-    const { rows } = await db.query(
+    const { rows } = await withTenantClient(tenantId, (client) => client.query(
       "SELECT id, tenant_id, email, full_name, role, auth_provider, is_active, last_login_at, created_at FROM users WHERE tenant_id = $1 AND COALESCE(auth_provider, 'local_email') = 'local_email' ORDER BY created_at DESC, email ASC",
       [tenantId]
-    );
+    ));
     return res.json({ users: rows });
   } catch (err) {
     console.error("Erreur GET /auth/local-users:", err);
@@ -221,19 +237,23 @@ router.post("/local-users", tenantAuth, async (req, res) => {
       return res.status(400).json({ error: "Mot de passe de 8 caractères minimum requis" });
     }
 
-    const { rows: existing } = await db.query(
-      "SELECT id FROM users WHERE tenant_id = $1 AND LOWER(email) = $2 LIMIT 1",
-      [tenantId, email]
-    );
-    if (existing.length > 0) {
+    const passwordHash = hashPassword(password);
+    const created = await withTenantClient(tenantId, async (client) => {
+      const { rows: existing } = await client.query(
+        "SELECT id FROM users WHERE tenant_id = $1 AND LOWER(email) = $2 LIMIT 1",
+        [tenantId, email]
+      );
+      if (existing.length > 0) return { conflict: true };
+      const { rows } = await client.query(
+        "INSERT INTO users (tenant_id, email, full_name, role, auth_provider, password_hash, is_active) VALUES ($1, $2, $3, $4, 'local_email', $5, TRUE) RETURNING id, tenant_id, email, full_name, role, auth_provider, is_active, last_login_at, created_at",
+        [tenantId, email, fullName || email.split("@")[0], role || "employee", passwordHash]
+      );
+      return { user: rows[0] };
+    });
+    if (created.conflict) {
       return res.status(409).json({ error: "Un utilisateur avec cet email existe déjà" });
     }
-
-    const passwordHash = hashPassword(password);
-    const { rows } = await db.query(
-      "INSERT INTO users (tenant_id, email, full_name, role, auth_provider, password_hash, is_active) VALUES ($1, $2, $3, $4, 'local_email', $5, TRUE) RETURNING id, tenant_id, email, full_name, role, auth_provider, is_active, last_login_at, created_at",
-      [tenantId, email, fullName || email.split("@")[0], role || "employee", passwordHash]
-    );
+    const rows = [created.user];
     return res.status(201).json({ user: rows[0] });
   } catch (err) {
     console.error("Erreur POST /auth/local-users:", err);
@@ -277,10 +297,10 @@ router.patch("/local-users/:userId", tenantAuth, async (req, res) => {
       return res.status(400).json({ error: "Aucune modification fournie" });
     }
 
-    const { rows } = await db.query(
+    const { rows } = await withTenantClient(tenantId, (client) => client.query(
       `UPDATE users SET ${updates.join(", ")} WHERE tenant_id = $1 AND id = $2 RETURNING id, tenant_id, email, full_name, role, auth_provider, is_active, last_login_at, created_at`,
       params
-    );
+    ));
     if (!rows[0]) {
       return res.status(404).json({ error: "Utilisateur introuvable" });
     }
@@ -306,17 +326,22 @@ router.post("/local-users/:userId/reset-password", tenantAuth, async (req, res) 
       return res.status(400).json({ error: "Nouveau mot de passe de 8 caractères minimum requis" });
     }
     const passwordHash = hashPassword(newPassword);
-    const { rows } = await db.query(
-      "UPDATE users SET password_hash = $3 WHERE tenant_id = $1 AND id = $2 RETURNING id, email",
-      [tenantId, userId, passwordHash]
-    );
+    const rows = await withTenantClient(tenantId, async (client) => {
+      const r = await client.query(
+        "UPDATE users SET password_hash = $3 WHERE tenant_id = $1 AND id = $2 RETURNING id, email",
+        [tenantId, userId, passwordHash]
+      );
+      if (r.rows[0]) {
+        await client.query(
+          "UPDATE user_sessions SET revoked_at = NOW() WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL",
+          [tenantId, userId]
+        );
+      }
+      return r.rows;
+    });
     if (!rows[0]) {
       return res.status(404).json({ error: "Utilisateur introuvable" });
     }
-    await db.query(
-      "UPDATE user_sessions SET revoked_at = NOW() WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL",
-      [tenantId, userId]
-    ).catch(() => {});
     return res.json({ status: "ok", user: rows[0] });
   } catch (err) {
     console.error("Erreur POST /auth/local-users/:userId/reset-password:", err);
