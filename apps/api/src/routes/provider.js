@@ -484,8 +484,7 @@ async function fetchProviderDashboardStats() {
     await client.query("BEGIN");
     await client.query("SELECT set_config('app.current_tenant_id', '', true), set_config('app.provider_mode', 'on', true)");
 
-    const [globalRes, domainsRes, channelsRes, tenantsRes] = await Promise.all([
-      client.query(`
+    const globalRes = await client.query(`
         WITH tenant_count AS (SELECT COUNT(*)::int AS total_tenants FROM tenants),
         user_stats AS (
           SELECT
@@ -535,8 +534,8 @@ async function fetchProviderDashboardStats() {
         CROSS JOIN ack_stats acks
         CROSS JOIN storage_stats ss
         CROSS JOIN error_stats es
-      `),
-      client.query(`
+      `);
+    const domainsRes = await client.query(`
         WITH all_active_domains AS (
           SELECT t.id AS tenant_id, m.key AS domain_code, UPPER(m.key) AS domain_label, FALSE AS is_custom
           FROM tenants t
@@ -573,8 +572,8 @@ async function fetchProviderDashboardStats() {
         LEFT JOIN query_by_module q ON q.domain_code = d.domain_code
         GROUP BY d.domain_code, q.total_queries, q.queries_30d, q.unanswered_count, q.escalated_count, q.avg_confidence
         ORDER BY total_queries DESC, clients_using_domain DESC
-      `),
-      client.query(`
+      `);
+    const channelsRes = await client.query(`
         SELECT
           channel,
           COUNT(*)::int AS total_queries,
@@ -584,8 +583,8 @@ async function fetchProviderDashboardStats() {
         FROM query_logs
         GROUP BY channel
         ORDER BY total_queries DESC
-      `),
-      client.query(`
+      `);
+    const tenantsRes = await client.query(`
         WITH std_domains AS (
           SELECT t.id AS tenant_id, COUNT(*) FILTER (WHERE m.value = 'true')::int AS std_domains_count
           FROM tenants t
@@ -660,8 +659,7 @@ async function fetchProviderDashboardStats() {
         LEFT JOIN storage_metrics sm ON sm.tenant_id = t.id
         LEFT JOIN error_metrics em ON em.tenant_id = t.id
         ORDER BY qm.queries_30d DESC NULLS LAST, t.created_at DESC
-      `)
-    ]);
+      `);
 
     await client.query("COMMIT");
 
