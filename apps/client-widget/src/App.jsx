@@ -30,6 +30,9 @@ const QUICK_QUESTIONS = [
   'Quel est le plafond des paniers repas ?',
 ];
 
+const hasChromeStorage = () =>
+  typeof chrome !== "undefined" && Boolean(chrome?.runtime?.id) && Boolean(chrome?.storage?.local);
+
 function renderFormattedText(rawText) {
   if (!rawText) return null;
   return String(rawText)
@@ -170,7 +173,7 @@ try {
           if (isRecent) {
             loadExcerpt(pending);
           }
-          await chrome.storage.local.remove("bobPendingSelection");
+          if (hasChromeStorage()) await chrome.storage.local.remove("bobPendingSelection");
         }
       } catch {
         // Ignore hors contexte extension
@@ -220,17 +223,19 @@ try {
 const totalBadgeCount = pendingPushes.length + unreadAnswersCount;
 
 useEffect(() => {
-  if (typeof chrome !== "undefined" && chrome.storage?.local?.set) {
-    chrome.storage.local.set({ bobBadgeCount: totalBadgeCount }).catch(() => {});
+  if (hasChromeStorage() && chrome.storage.local.set) {
+    try { chrome.storage.local.set({ bobBadgeCount: totalBadgeCount }).catch(() => {}); } catch {}
   }
-  if (typeof chrome !== "undefined" && chrome.action?.setBadgeText) {
-  chrome.action.setBadgeText({ text: totalBadgeCount > 0 ? String(totalBadgeCount) : "" }).catch(() => {});
-  if (totalBadgeCount > 0 && chrome.action?.setBadgeBackgroundColor) {
-    chrome.action.setBadgeBackgroundColor({
-      color: unreadAnswersCount > 0 ? "#059669" : "#e11d48",
-    }).catch(() => {});
+  if (typeof chrome !== "undefined" && chrome?.runtime?.id && chrome.action?.setBadgeText) {
+    try {
+      chrome.action.setBadgeText({ text: totalBadgeCount > 0 ? String(totalBadgeCount) : "" })?.catch?.(() => {});
+      if (totalBadgeCount > 0 && chrome.action?.setBadgeBackgroundColor) {
+        chrome.action.setBadgeBackgroundColor({
+          color: unreadAnswersCount > 0 ? "#059669" : "#e11d48",
+        })?.catch?.(() => {});
+      }
+    } catch {}
   }
-}
 }, [totalBadgeCount, unreadAnswersCount]);
 
   const handleSend = async (textToSend) => {

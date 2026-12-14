@@ -5,7 +5,7 @@ function getApiOrigin() {
 }
 function syncSessionToChromeStorage(token, user) {
   try {
-    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+    if (typeof chrome !== "undefined" && chrome.runtime?.id && chrome.storage && chrome.storage.local) {
       const payload = {};
       if (token) payload.bob_widget_session_token = token;
       else payload.bob_widget_session_token = null;
@@ -93,7 +93,7 @@ export default function WidgetAuthBar({ onAuthChange }) {
   }
 
   useEffect(() => {
-    if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.onChanged) return;
+    if (typeof chrome === "undefined" || !chrome.runtime?.id || !chrome.storage || !chrome.storage.onChanged) return;
     const listener = (changes, area) => {
       if (area !== "local") return;
       if (changes.bob_widget_session_token) {
@@ -116,8 +116,8 @@ export default function WidgetAuthBar({ onAuthChange }) {
         }
       }
     };
-    chrome.storage.onChanged.addListener(listener);
-    return () => chrome.storage.onChanged.removeListener(listener);
+    try { chrome.storage.onChanged.addListener(listener); } catch {}
+    return () => { try { if (chrome?.runtime?.id && chrome?.storage?.onChanged) chrome.storage.onChanged.removeListener(listener); } catch {} };
   }, []);
   return (
     <div style={{ padding: "6px 12px", borderBottom: "1px solid #e2e8f0", background: "#f8fafc", fontSize: 12 }}>
