@@ -121,11 +121,27 @@ router.post('/documents', async (req, res) => {
     const cleanModule = module_code.trim().slice(0, 50);
     const cleanDomain = cleanModule.startsWith('custom_') ? cleanModule : null;
 
+    let cleanFileUrl = null;
+    if (file_url !== null && file_url !== undefined && String(file_url).trim() !== "") {
+      try {
+        const parsed = new URL(String(file_url).trim());
+        if (!["http:", "https:"].includes(parsed.protocol)) {
+          return res.status(400).json({ status: "error", message: "Invalid file_url protocol" });
+        }
+        cleanFileUrl = parsed.toString().slice(0, 1000);
+      } catch {
+        return res.status(400).json({ status: "error", message: "Invalid file_url format" });
+      }
+    }
+
     if (cleanModule.startsWith('custom_')) {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [req.tenant.id]);
       const domRes = await client.query(
         'SELECT code FROM tenant_domains WHERE tenant_id = $1 AND code = $2 AND active = true LIMIT 1',
         [req.tenant.id, cleanModule]
       );
+      await client.query("COMMIT");
       if (domRes.rowCount === 0) {
         return res.status(400).json({
           status: 'error',
@@ -184,7 +200,7 @@ router.post('/documents', async (req, res) => {
          title,
          version,
          sha256_hash,
-         file_url,
+         cleanFileUrl,
          status,
          audience_scope,
          requires_acknowledgment,
