@@ -143,7 +143,25 @@ router.get("/me", tenantAuth, async (req, res) => {
     client.release();
   }
 });
-router.post("/logout", async (req, res) => { const h = req.headers.authorization || ""; const tok = h.startsWith("Bearer ") ? h.slice(7).trim() : ""; if (tok.startsWith("bob" + "_sess_")) await db.query("UPDATE user_sessions SET revoked_at = NOW() WHERE token_hash = $1", [sha256(tok)]).catch(() => {}); res.json({ status: "ok" }); });
+router.post("/logout", async (req, res) => {
+  try {
+    const h = req.headers.authorization || "";
+    const tok = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
+    if (tok.startsWith("bob" + "_sess_")) {
+      const hash = sha256(tok);
+      const { rows } = await db.query(
+        "SELECT tenant_id FROM user_sessions WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW() LIMIT 1",
+        [hash]
+      );
+      if (rows[0]?.tenant_id) {
+        await withTenantClient(rows[0].tenant_id, (client) =>
+          client.query("UPDATE user_sessions SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL", [hash])
+        );
+      }
+    }
+  } catch (_) {}
+  res.json({ status: "ok" });
+});
 
 router.get("/tenant-config", tenantAuth, async (req, res) => {
   try {
