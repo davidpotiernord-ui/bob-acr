@@ -17,6 +17,9 @@ function sha256(value) {
 async function run() {
   const client = await pool.connect();
   try {
+    await client.query('BEGIN');
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [DEMO_TENANT_ID]);
+
     await client.query(`
       CREATE TABLE IF NOT EXISTS tenant_api_keys (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -49,9 +52,14 @@ async function run() {
       ]
     );
 
+    await client.query('COMMIT');
+
     console.log('=== CLÉS API GÉNÉRÉES (À CONSERVER PRÉCIEUSEMENT) ===');
     console.log('CLIENT_API_KEY (widget / extension) :', clientPlain);
     console.log('ADMIN_API_KEY  (cockpit web-admin)  :', adminPlain);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
   } finally {
     client.release();
     await pool.end();

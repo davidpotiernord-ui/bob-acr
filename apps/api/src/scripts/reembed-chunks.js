@@ -12,22 +12,34 @@ function toVector1536Literal(embedding) {
 }
 
 async function run() {
-  const res = await db.query(
-    'SELECT id, module_code, page_number, content FROM document_chunks ORDER BY created_at ASC'
-  );
-  console.log(`Chunks à vectoriser avec Mistral : ${res.rows.length}`);
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT set_config('app.provider_mode', 'on', true)");
 
-  for (const row of res.rows) {
-    const embedding = await embedText(row.content);
-    const vectorLiteral = toVector1536Literal(embedding);
-    await db.query(
-      'UPDATE document_chunks SET embedding = $1::vector(1536) WHERE id = $2',
-      [vectorLiteral, row.id]
+    const res = await client.query(
+      'SELECT id, module_code, page_number, content FROM document_chunks ORDER BY created_at ASC'
     );
-    console.log(`OK -> ${row.id} (${row.module_code}, p.${row.page_number ?? 'n/a'})`);
-  }
+    console.log(`Chunks à vectoriser avec Mistral : ${res.rows.length}`);
 
-  await db.pool.end();
+    for (const row of res.rows) {
+      const embedding = await embedText(row.content);
+      const vectorLiteral = toVector1536Literal(embedding);
+      await client.query(
+        'UPDATE document_chunks SET embedding = $1::vector(1536) WHERE id = $2',
+        [vectorLiteral, row.id]
+      );
+      console.log(`OK -> ${row.id} (${row.module_code}, p.${row.page_number ?? 'n/a'})`);
+    }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+    await db.pool.end();
+  }
 }
 
 run().catch((err) => {
