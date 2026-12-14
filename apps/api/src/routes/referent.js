@@ -168,7 +168,7 @@ router.post("/referent/pushes", referentTokenAuth, async (req, res) => {
   if (!req.referent.canPush) {
     return res.status(403).json({ status: "error", message: "Droits de diffusion insuffisants pour ce référent." });
   }
-  const { moduleCode, module_code, pushType, title, body, documentId, options, correctOption } = req.body || {};
+  const { moduleCode, module_code, pushType, title, body, documentId, questionPrompt, question_prompt, options, correctOption } = req.body || {};
   const cleanTitle = typeof title === "string" ? title.trim() : "";
   const cleanBody = typeof body === "string" ? body.trim() : "";
   if (!cleanTitle || !cleanBody) {
@@ -185,6 +185,8 @@ router.post("/referent/pushes", referentTokenAuth, async (req, res) => {
   const scope = rawModule;
   const type = ["acknowledgment", "quiz", "flash"].includes(pushType) ? pushType : "flash";
   const safeDocId = typeof documentId === "string" && UUID_REGEX.test(documentId) ? documentId : null;
+  const rawQuestion = typeof questionPrompt === "string" ? questionPrompt : (typeof question_prompt === "string" ? question_prompt : "");
+  const cleanQuestion = rawQuestion.trim() ? rawQuestion.trim() : null;
   const cleanOptions = Array.isArray(options) ? options.map((o) => String(o).trim()).filter(Boolean) : [];
   const cleanCorrect = typeof correctOption === "string" && correctOption.trim() ? correctOption.trim() : null;
 
@@ -194,10 +196,10 @@ router.post("/referent/pushes", referentTokenAuth, async (req, res) => {
     await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [req.tenant.id]);
     const ins = await client.query(
       `INSERT INTO referent_pushes
-         (tenant_id, referent_id, referent_name, module_code, push_type, title, body, document_id, options_json, correct_option, active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, true)
-       RETURNING id, module_code, push_type, title, body, document_id, options_json, correct_option, referent_name, created_at`,
-      [req.tenant.id, req.referent.id, req.referent.name, scope, type, cleanTitle, cleanBody, safeDocId, JSON.stringify(cleanOptions), cleanCorrect]
+         (tenant_id, referent_id, referent_name, module_code, push_type, title, body, document_id, question_prompt, options_json, correct_option, active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, true)
+       RETURNING id, module_code, push_type, title, body, document_id, question_prompt, options_json, correct_option, referent_name, created_at`,
+      [req.tenant.id, req.referent.id, req.referent.name, scope, type, cleanTitle, cleanBody, safeDocId, cleanQuestion, JSON.stringify(cleanOptions), cleanCorrect]
     );
     await client.query("COMMIT");
     return res.status(201).json({ status: "ok", push: ins.rows[0] });

@@ -35,6 +35,7 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
   const [quizOptions, setQuizOptions] = useState(["", "", ""]);
   const [correctOption, setCorrectOption] = useState("");
   const [attachQuizToAck, setAttachQuizToAck] = useState(false);
+  const [questionPrompt, setQuestionPrompt] = useState("");
   const [pushSending, setPushSending] = useState(false);
   const loadFollowUp = async () => {
     setFollowUpLoading(true);
@@ -168,6 +169,7 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
           title: pushTitle.trim(),
           body: pushBody.trim(),
           documentId: pushType === "acknowledgment" && pushDocId ? pushDocId : null,
+          questionPrompt: (pushType === "quiz" || (pushType === "acknowledgment" && attachQuizToAck)) ? (questionPrompt.trim() || (pushType === "quiz" ? pushTitle.trim() : null)) : null,
           options: (pushType === "quiz" || (pushType === "acknowledgment" && attachQuizToAck)) ? quizOptions.map((o) => o.trim()).filter(Boolean) : [],
           correctOption: (pushType === "quiz" || (pushType === "acknowledgment" && attachQuizToAck)) ? correctOption.trim() : null,
         }),
@@ -180,6 +182,7 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
       setQuizOptions(["", "", ""]);
       setCorrectOption("");
       setAttachQuizToAck(false);
+      setQuestionPrompt("");
       setFeedback("Notification poussée vers l'extension et le widget BOB.");
       await loadPortal();
     } catch (e) {
@@ -453,6 +456,15 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
           />
           {(pushType === "quiz" || (pushType === "acknowledgment" && attachQuizToAck)) && (
             <div className="space-y-2 pt-1">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Question posée aux collaborateurs</label>
+                <input
+                  value={questionPrompt}
+                  onChange={(e) => setQuestionPrompt(e.target.value)}
+                  placeholder="Ex : Quel est le délai maximal pour signaler un incident de sécurité ?"
+                  className="w-full border rounded p-2 text-sm"
+                />
+              </div>
               <p className="text-xs font-medium text-slate-600">Réponses proposées</p>
               {quizOptions.map((o, idx) => (
                 <input

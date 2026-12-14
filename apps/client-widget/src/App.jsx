@@ -491,7 +491,10 @@ useEffect(() => {
     </div>
     <p className="text-xs font-bold text-slate-900">{pendingPushes[0].title}</p>
     <p className="text-xs text-slate-700">{pendingPushes[0].body}</p>
-    {pendingPushes[0].push_type === "quiz" && Array.isArray(pendingPushes[0].options_json) && pendingPushes[0].options_json.length > 0 ? (
+    {pendingPushes[0].question_prompt && (
+      <p className="text-xs font-semibold text-indigo-950 pt-0.5">{pendingPushes[0].question_prompt}</p>
+    )}
+    {Array.isArray(pendingPushes[0].options_json) && pendingPushes[0].options_json.length > 0 ? (
       <div className="flex flex-col gap-1.5 pt-1">
         {pendingPushes[0].options_json.map((opt, idx) => (
           <button key={idx} type="button" disabled={pushBusy} onClick={() => handlePushAction(pendingPushes[0], opt)} className="text-left text-xs px-2.5 py-1.5 rounded-lg bg-white border border-indigo-200 hover:bg-indigo-100 text-slate-800">{opt}</button>
