@@ -162,7 +162,60 @@ router.get("/referent/me", referentTokenAuth, async (req, res) => {
     await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [req.tenant.id]);
     const scopes = req.referent.scopes;
     const docsRes = await client.query("SELECT id, title, module_code, version, status, requires_acknowledgment, created_at FROM documents WHERE tenant_id = $1 AND COALESCE(module_code, 'socle_ri') = ANY($2::TEXT[]) ORDER BY created_at DESC", [req.tenant.id, scopes]);
-    const acksRes = await client.query("SELECT a.id, a.document_id, COALESCE(u.full_name, u.email, a.user_id::text) AS user_identifier, u.department, a.acknowledged_at, d.title AS document_title, COALESCE(d.module_code, 'socle_ri') AS module_code FROM acknowledgments a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN documents d ON d.id = a.document_id WHERE a.tenant_id = $1 AND COALESCE(d.module_code, 'socle_ri') = ANY($2::TEXT[]) ORDER BY a.acknowledged_at DESC LIMIT 200", [req.tenant.id, scopes]);
+    const acksRes = await client.query(`
+      WITH doc_acks AS (
+        SELECT
+          a.id,
+          a.document_id,
+          COALESCE(u.full_name, u.email, a.user_id::text) AS user_identifier,
+          LOWER(COALESCE(u.email, a.user_id::text)) AS norm_user,
+          u.department,
+          a.acknowledged_at,
+          d.title AS document_title,
+          COALESCE(d.module_code, 'socle_ri') AS module_code
+        FROM acknowledgments a
+        LEFT JOIN users u ON u.id = a.user_id
+        LEFT JOIN documents d ON d.id = a.document_id
+        WHERE a.tenant_id = $1
+          AND COALESCE(d.module_code, 'socle_ri') = ANY($2::TEXT[])
+      ),
+      push_acks AS (
+        SELECT
+          r.id,
+          COALESCE(r.document_id, p.document_id) AS document_id,
+          COALESCE(u.full_name, u.email, r.user_identifier) AS user_identifier,
+          LOWER(COALESCE(u.email, r.user_identifier)) AS norm_user,
+          u.department,
+          r.responded_at AS acknowledged_at,
+          COALESCE(d.title, f.filename, p.title) AS document_title,
+          COALESCE(p.module_code, d.module_code, 'socle_ri') AS module_code
+        FROM referent_push_responses r
+        JOIN referent_pushes p ON p.id = r.push_id
+        LEFT JOIN documents d ON d.id = COALESCE(r.document_id, p.document_id)
+        LEFT JOIN referent_push_files f ON f.id = p.file_id
+        LEFT JOIN users u ON u.tenant_id = r.tenant_id AND LOWER(u.email) = LOWER(r.user_identifier)
+        WHERE r.tenant_id = $1
+          AND COALESCE(p.module_code, d.module_code, 'socle_ri') = ANY($2::TEXT[])
+          AND (r.acknowledged = true OR p.push_type = 'acknowledgment')
+      ),
+      combined AS (
+        SELECT id, document_id, user_identifier, norm_user, department, acknowledged_at, document_title, module_code, 1 AS prio FROM doc_acks
+        UNION ALL
+        SELECT id, document_id, user_identifier, norm_user, department, acknowledged_at, document_title, module_code, 2 AS prio FROM push_acks
+      )
+      SELECT DISTINCT ON (COALESCE(document_id::text, id::text), norm_user)
+        id,
+        document_id,
+        user_identifier,
+        department,
+        acknowledged_at,
+        document_title,
+        module_code
+      FROM combined
+      ORDER BY COALESCE(document_id::text, id::text), norm_user, prio ASC, acknowledged_at DESC
+    `, [req.tenant.id, scopes]);
+    acksRes.rows.sort((a, b) => new Date(b.acknowledged_at) - new Date(a.acknowledged_at));
+    acksRes.rows.splice(200);
     const escsRes = await client.query("SELECT id, channel, COALESCE(module_code, 'socle_ri') AS module_code, question_topic, confidence_score, unanswered_flag, was_escalated, referent_answer, referent_answer_sha256, answered_by_role, answered_at, created_at FROM query_logs WHERE tenant_id = $1 AND (unanswered_flag = true OR was_escalated = true) AND COALESCE(module_code, 'socle_ri') = ANY($2::TEXT[]) ORDER BY created_at DESC LIMIT 100", [req.tenant.id, scopes]);
     const pushesRes = await client.query("SELECT p.id, p.module_code, p.push_type, p.title, p.body, p.document_id, p.options_json, p.correct_option, p.referent_name, p.created_at, COUNT(r.id)::int AS total_responses, COUNT(r.id) FILTER (WHERE r.is_correct = true)::int AS correct_responses, COUNT(r.id) FILTER (WHERE r.is_correct = false)::int AS wrong_responses FROM referent_pushes p LEFT JOIN referent_push_responses r ON r.push_id = p.id WHERE p.tenant_id = $1 AND p.module_code = ANY($2::TEXT[]) GROUP BY p.id ORDER BY p.created_at DESC LIMIT 50", [req.tenant.id, scopes]);
     const pushResponsesRes = await client.query("SELECT r.id, r.push_id, r.user_identifier, r.selected_option, r.free_text, r.is_correct, r.sha256_proof, r.responded_at, p.title AS push_title, p.push_type, p.module_code, p.referent_name FROM referent_push_responses r JOIN referent_pushes p ON p.id = r.push_id WHERE p.tenant_id = $1 AND p.module_code = ANY($2::TEXT[]) ORDER BY r.responded_at DESC LIMIT 100", [req.tenant.id, scopes]);
