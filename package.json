@@ -2,7 +2,7 @@
   "name": "bob-acr-monorepo",
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": "26.x"
   },
   "scripts": {
     "build": "npm --prefix apps/api install && npm --prefix apps/api run build --if-present && npm --prefix apps/web-admin install --include=dev && npm --prefix apps/web-admin run build",

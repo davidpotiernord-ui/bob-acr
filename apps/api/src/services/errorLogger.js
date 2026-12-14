@@ -14,8 +14,12 @@ async function logProviderError(payload = {}) {
 
   console.error("[ProviderError]", JSON.stringify(safePayload));
 
+  let client;
   try {
-    await db.query(
+    client = await db.pool.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.provider_mode', 'true', true)");
+    await client.query(
       `INSERT INTO provider_errors (
          tenant_id,
          category,
@@ -38,8 +42,12 @@ async function logProviderError(payload = {}) {
         safePayload.recommendedAction,
       ]
     );
+    await client.query("COMMIT");
   } catch (err) {
+    if (client) await client.query("ROLLBACK").catch(() => {});
     console.error("[ProviderError:DBFallbackFailed]", err?.message || err);
+  } finally {
+    if (client) client.release();
   }
 }
 

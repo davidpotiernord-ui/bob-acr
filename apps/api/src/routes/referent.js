@@ -96,10 +96,21 @@ async function referentTokenAuth(req, res, next) {
       return res.status(401).json({ status: "error", message: "Lien référent expiré." });
     }
     const row = rows[0];
-    const { rows: domRows } = await db.query(
-      "SELECT code FROM tenant_domains WHERE tenant_id = $1 AND active = true",
-      [row.tenant_id]
-    ).catch(() => ({ rows: [] }));
+    const { rows: domRows } = await (async () => {
+      const client = await db.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [String(row.tenant_id)]);
+        const res = await client.query("SELECT code FROM tenant_domains WHERE tenant_id = $1 AND active = true", [row.tenant_id]);
+        await client.query("COMMIT");
+        return res;
+      } catch (_) {
+        await client.query("ROLLBACK").catch(() => {});
+        return { rows: [] };
+      } finally {
+        client.release();
+      }
+    })();
     const customCodes = domRows.map((d) => d.code).filter(Boolean);
     const validScopes = Array.from(new Set([...ALLOWED_SCOPES, ...customCodes]));
     const allScopes = row.role === "admin_conformite" || row.role === "auditeur_lecture";
