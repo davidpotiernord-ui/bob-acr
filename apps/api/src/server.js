@@ -8,7 +8,7 @@ const acknowledgmentsRoute = require("./routes/acknowledgments"); const adminRou
 const providerAuth = require("./middleware/providerAuth");
 const providerRoute = require("./routes/provider");
 const app = express();
-if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
+app.set("trust proxy", 1);
 app.use(helmet());
 const ALLOWED_ORIGINS = new Set(
   (process.env.CORS_ALLOWED_ORIGINS || "https://bob-acr-api.osc-fr1.scalingo.io,https://bob-acr-admin.osc-fr1.scalingo.io,https://teams.microsoft.com,https://teams.cloud.microsoft")
@@ -63,7 +63,7 @@ function createRateLimiter({ windowMs, max, keyFn, message }) {
 
 const authRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
-  max: 30,
+  max: 120,
   keyFn: (req) => `auth:${req.ip || "unknown"}`,
   message: "Trop de tentatives d'authentification. Réessayez dans une minute.",
 });
