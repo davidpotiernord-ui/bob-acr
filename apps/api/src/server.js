@@ -94,6 +94,8 @@ app.use("/provider-assets", express.static(path.join(__dirname, "../public")));
 app.get("/favicon.ico", (req, res) => res.status(204).end());
 const webAdminDist = path.join(__dirname, "../../web-admin/dist");
 
+app.get("/", (req, res) => res.redirect(302, "/admin-console/"));
+
 app.get("/admin-console", (req, res, next) => {
   if (!req.originalUrl.split("?")[0].endsWith("/")) {
     const qs = req.originalUrl.includes("?") ? req.originalUrl.slice(req.originalUrl.indexOf("?")) : "";

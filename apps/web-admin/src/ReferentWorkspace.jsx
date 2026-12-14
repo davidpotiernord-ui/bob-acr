@@ -715,8 +715,7 @@ export function ReferentTabContent({
                     )}
                   </div>
                   <div className="flex items-center gap-2">
-                    {gov.roleMeta.canWrite && (
-                      <button
+                    <button
                         type="button"
                         disabled={gov.rotatingRefId === ref.id}
                         onClick={() => gov.handleRotateReferentToken(ref)}
@@ -724,7 +723,6 @@ export function ReferentTabContent({
                       >
                         {gov.rotatingRefId === ref.id ? "Génération..." : "Régénérer & copier le lien"}
                       </button>
-                    )}
                     {gov.generatedLinks?.[ref.id] && (
                       <a
                         href={gov.generatedLinks[ref.id]}
