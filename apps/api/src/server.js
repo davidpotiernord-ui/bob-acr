@@ -77,13 +77,19 @@ const queryRateLimiter = createRateLimiter({
 
 const referentRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
-  max: 60,
+  max: 120,
   keyFn: (req) => `referent:${req.ip || "unknown"}`,
   message: "Trop de requêtes sur l'espace référent/widget. Réessayez dans une minute.",
 });
+const scopedReferentRateLimiter = (req, res, next) => {
+  if (req.path.startsWith("/referent") || req.path.startsWith("/widget")) {
+    return referentRateLimiter(req, res, next);
+  }
+  return next();
+};
 app.get("/health", (req, res) => res.json({ status: "ok", service: "bob-api-gateway" }));
 app.get("/health/db", async (req, res) => { try { const r = await db.query("SELECT 1 AS ok, current_database() AS database"); res.json({ status: "ok", db: r.rows[0] }); } catch (err) { res.status(500).json({ status: "error", message: "Database connection failed" }); } });
-app.use("/auth", authRateLimiter, authRoute); app.use("/api", statusRoute); app.use("/api", referentRateLimiter, referentRoute);
+app.use("/auth", authRateLimiter, authRoute); app.use("/api", statusRoute); app.use("/api", scopedReferentRateLimiter, referentRoute);
 app.use("/provider-assets", express.static(path.join(__dirname, "../public")));
 app.get("/favicon.ico", (req, res) => res.status(204).end());
 const webAdminDist = path.join(__dirname, "../../web-admin/dist");
