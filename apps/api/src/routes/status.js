@@ -13,11 +13,9 @@ router.get('/status', async (req, res) => {
     if (c) {
       await c.query("BEGIN");
       await c.query("SELECT set_config('app.provider_mode', 'on', true)");
-      const [tenantsRes, docsRes, queriesRes] = await Promise.all([
-        c.query('SELECT count(*)::int AS count FROM tenants'),
-        c.query('SELECT count(*)::int AS count FROM documents'),
-        c.query('SELECT count(*)::int AS count FROM query_logs'),
-      ]);
+      const tenantsRes = await c.query('SELECT count(*)::int AS count FROM tenants');
+      const docsRes = await c.query('SELECT count(*)::int AS count FROM documents');
+      const queriesRes = await c.query('SELECT count(*)::int AS count FROM query_logs');
       await c.query("COMMIT");
       tenantsCount = tenantsRes.rows[0].count;
       docsCount = docsRes.rows[0].count;
