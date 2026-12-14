@@ -32,6 +32,8 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
   const [pushTitle, setPushTitle] = useState("");
   const [pushBody, setPushBody] = useState("");
   const [pushDocId, setPushDocId] = useState("");
+  const [pushFile, setPushFile] = useState(null);
+  const [fileKey, setFileKey] = useState(0);
   const [quizOptions, setQuizOptions] = useState(["", "", ""]);
   const [correctOption, setCorrectOption] = useState("");
   const [attachQuizToAck, setAttachQuizToAck] = useState(false);
@@ -160,6 +162,13 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
     setError("");
     setFeedback("");
     try {
+      let fileId=null;
+      if(pushFile){
+        const u=await fetch(`${apiBase}/referent/files`,{method:"POST",headers:{"x-referent-token":token,"Content-Type":pushFile.type||"application/octet-stream","x-file-name":encodeURIComponent(pushFile.name)},body:pushFile});
+        const uj=await u.json().catch(()=>({}));
+        if(!u.ok||!uj?.file?.id) throw new Error(uj.message||"Erreur import fichier");
+        fileId=uj.file.id;
+      }
       const res = await fetch(`${apiBase}/referent/pushes`, {
         method: "POST",
         headers,
@@ -169,6 +178,7 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
           title: pushTitle.trim(),
           body: pushBody.trim(),
           documentId: pushType === "acknowledgment" && pushDocId ? pushDocId : null,
+          fileId,
           questionPrompt: (pushType === "quiz" || (pushType === "acknowledgment" && attachQuizToAck)) ? (questionPrompt.trim() || (pushType === "quiz" ? pushTitle.trim() : null)) : null,
           options: (pushType === "quiz" || (pushType === "acknowledgment" && attachQuizToAck)) ? quizOptions.map((o) => o.trim()).filter(Boolean) : [],
           correctOption: (pushType === "quiz" || (pushType === "acknowledgment" && attachQuizToAck)) ? correctOption.trim() : null,
@@ -179,6 +189,8 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
       setPushTitle("");
       setPushBody("");
       setPushDocId("");
+      setPushFile(null);
+      setFileKey(k=>k+1);
       setQuizOptions(["", "", ""]);
       setCorrectOption("");
       setAttachQuizToAck(false);
@@ -447,6 +459,7 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
             </label>
             </div>
           )}
+          <div><label className="block text-xs font-medium text-slate-600 mb-1">Joindre un document (PDF, Word, Excel, PPT, image — max 10 Mo)</label><input key={fileKey} type="file" accept=".pdf,.doc,.docx,.odt,.txt,.xls,.xlsx,.ods,.ppt,.pptx,.png,.jpg,.jpeg,.webp" onChange={(e)=>setPushFile(e.target.files?.[0]||null)} className="w-full border rounded p-1.5 text-xs bg-white" /></div>
           <input
             value={pushTitle}
             onChange={(e) => setPushTitle(e.target.value)}

@@ -56,6 +56,17 @@ function ensureReferentAndPushSchema() {
         active BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+      CREATE TABLE IF NOT EXISTS referent_push_files (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+        referent_id UUID REFERENCES tenant_referents(id) ON DELETE SET NULL,
+        filename TEXT NOT NULL,
+        mime_type VARCHAR(120) NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        content BYTEA NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      ALTER TABLE referent_pushes ADD COLUMN IF NOT EXISTS file_id UUID REFERENCES referent_push_files(id) ON DELETE SET NULL;
       CREATE TABLE IF NOT EXISTS referent_push_responses (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         push_id UUID NOT NULL REFERENCES referent_pushes(id) ON DELETE CASCADE,
@@ -164,11 +175,117 @@ router.get("/referent/me", referentTokenAuth, async (req, res) => {
 });
 
 
+const ALLOWED_UPLOAD_EXTS = new Set([
+  ".pdf", ".doc", ".docx", ".odt", ".txt",
+  ".xls", ".xlsx", ".ods", ".ppt", ".pptx",
+  ".png", ".jpg", ".jpeg", ".webp"
+]);
+const ALLOWED_UPLOAD_MIMES = new Set([
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.oasis.opendocument.text",
+  "text/plain",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.oasis.opendocument.spreadsheet",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "application/octet-stream"
+]);
+
+router.post(
+  "/referent/files",
+  referentTokenAuth,
+  express.raw({ type: "*/*", limit: "10mb" }),
+  async (req, res) => {
+    if (!req.referent.canPush) {
+      return res.status(403).json({ status: "error", message: "Droits de diffusion insuffisants." });
+    }
+    const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (!buf.length) {
+      return res.status(400).json({ status: "error", message: "Fichier vide ou manquant." });
+    }
+    if (buf.length > 10 * 1024 * 1024) {
+      return res.status(413).json({ status: "error", message: "Fichier trop volumineux (max 10 Mo)." });
+    }
+    let rawName = String(req.headers["x-file-name"] || "document.pdf");
+    try { rawName = decodeURIComponent(rawName); } catch {}
+    const cleanName = rawName.replace(/[\\/\r\n\0<>:"|?*]+/g, "_").trim().slice(0, 180) || "document.pdf";
+    const dotIdx = cleanName.lastIndexOf(".");
+    const ext = dotIdx >= 0 ? cleanName.slice(dotIdx).toLowerCase() : "";
+    const mime = String(req.headers["content-type"] || "application/octet-stream").split(";")[0].trim().toLowerCase();
+
+    if (!ALLOWED_UPLOAD_EXTS.has(ext) || !ALLOWED_UPLOAD_MIMES.has(mime)) {
+      return res.status(400).json({ status: "error", message: "Format de fichier non autorisé (PDF, Word, Excel, PowerPoint, images uniquement)." });
+    }
+
+    const client = await db.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [req.tenant.id]);
+      const ins = await client.query(
+        `INSERT INTO referent_push_files (tenant_id, referent_id, filename, mime_type, size_bytes, content)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, filename, mime_type, size_bytes, created_at`,
+        [req.tenant.id, req.referent.id, cleanName, mime, buf.length, buf]
+      );
+      await client.query("COMMIT");
+      const f = ins.rows[0];
+      return res.status(201).json({
+        status: "ok",
+        file: { ...f, file_url: `/api/widget/files/${f.id}` }
+      });
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      console.error("Erreur POST /referent/files:", err.message);
+      return res.status(500).json({ status: "error", message: "Erreur enregistrement du fichier." });
+    } finally {
+      client.release();
+    }
+  }
+);
+
+router.get("/widget/files/:fileId", async (req, res) => {
+  await ensureReferentAndPushSchema();
+  const { fileId } = req.params;
+  if (!UUID_REGEX.test(fileId)) {
+    return res.status(400).send("Identifiant fichier invalide.");
+  }
+  const client = await db.pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT set_config('app.provider_mode', 'on', true)");
+    const r = await client.query(
+      "SELECT filename, mime_type, content FROM referent_push_files WHERE id = $1 LIMIT 1",
+      [fileId]
+    );
+    await client.query("COMMIT");
+    if (!r.rows.length) return res.status(404).send("Fichier introuvable.");
+    const f = r.rows[0];
+    const safeDispName = String(f.filename || "document").replace(/["\\\r\n]/g, "_");
+    res.setHeader("Content-Type", f.mime_type || "application/octet-stream");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeDispName}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    return res.send(f.content);
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("Erreur GET /widget/files/:fileId:", err.message);
+    return res.status(500).send("Erreur téléchargement.");
+  } finally {
+    client.release();
+  }
+});
+
 router.post("/referent/pushes", referentTokenAuth, async (req, res) => {
   if (!req.referent.canPush) {
     return res.status(403).json({ status: "error", message: "Droits de diffusion insuffisants pour ce référent." });
   }
-  const { moduleCode, module_code, pushType, title, body, documentId, questionPrompt, question_prompt, options, correctOption } = req.body || {};
+  const { moduleCode, module_code, pushType, title, body, documentId, fileId, file_id, questionPrompt, question_prompt, options, correctOption } = req.body || {};
   const cleanTitle = typeof title === "string" ? title.trim() : "";
   const cleanBody = typeof body === "string" ? body.trim() : "";
   if (!cleanTitle || !cleanBody) {
@@ -185,6 +302,8 @@ router.post("/referent/pushes", referentTokenAuth, async (req, res) => {
   const scope = rawModule;
   const type = ["acknowledgment", "quiz", "flash"].includes(pushType) ? pushType : "flash";
   const safeDocId = typeof documentId === "string" && UUID_REGEX.test(documentId) ? documentId : null;
+  const rawFileId = typeof fileId === "string" ? fileId : (typeof file_id === "string" ? file_id : "");
+  const safeFileId = UUID_REGEX.test(rawFileId) ? rawFileId : null;
   const rawQuestion = typeof questionPrompt === "string" ? questionPrompt : (typeof question_prompt === "string" ? question_prompt : "");
   const cleanQuestion = rawQuestion.trim() ? rawQuestion.trim() : null;
   const cleanOptions = Array.isArray(options) ? options.map((o) => String(o).trim()).filter(Boolean) : [];
@@ -196,10 +315,10 @@ router.post("/referent/pushes", referentTokenAuth, async (req, res) => {
     await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [req.tenant.id]);
     const ins = await client.query(
       `INSERT INTO referent_pushes
-         (tenant_id, referent_id, referent_name, module_code, push_type, title, body, document_id, question_prompt, options_json, correct_option, active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, true)
-       RETURNING id, module_code, push_type, title, body, document_id, question_prompt, options_json, correct_option, referent_name, created_at`,
-      [req.tenant.id, req.referent.id, req.referent.name, scope, type, cleanTitle, cleanBody, safeDocId, cleanQuestion, JSON.stringify(cleanOptions), cleanCorrect]
+         (tenant_id, referent_id, referent_name, module_code, push_type, title, body, document_id, file_id, question_prompt, options_json, correct_option, active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, true)
+       RETURNING id, module_code, push_type, title, body, document_id, file_id, question_prompt, options_json, correct_option, referent_name, created_at`,
+      [req.tenant.id, req.referent.id, req.referent.name, scope, type, cleanTitle, cleanBody, safeDocId, safeFileId, cleanQuestion, JSON.stringify(cleanOptions), cleanCorrect]
     );
     await client.query("COMMIT");
     return res.status(201).json({ status: "ok", push: ins.rows[0] });
@@ -286,10 +405,11 @@ router.get("/widget/pushes/pending", async (req, res) => {
     await client.query("BEGIN");
     await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
     const rows = await client.query(
-      `SELECT p.id, p.module_code, p.push_type, p.title, p.body, p.document_id, p.question_prompt, p.options_json, p.referent_name, p.created_at,
-              d.file_url, d.title AS document_title
+      `SELECT p.id, p.module_code, p.push_type, p.title, p.body, p.document_id, p.file_id, p.question_prompt, p.options_json, p.referent_name, p.created_at,
+              d.file_url, COALESCE(f.filename, d.title) AS document_title
        FROM referent_pushes p
        LEFT JOIN documents d ON d.id = p.document_id
+       LEFT JOIN referent_push_files f ON f.id = p.file_id
        WHERE p.tenant_id = $1
          AND p.active = true
          AND NOT EXISTS (
@@ -301,7 +421,13 @@ router.get("/widget/pushes/pending", async (req, res) => {
       [tenant.id, userEmail]
     );
     await client.query("COMMIT");
-    return res.json({ unreadCount: rows.rows.length, pushes: rows.rows });
+    const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim();
+    const host = req.get("host");
+    const enrichedPushes = rows.rows.map((row) => ({
+      ...row,
+      file_url: row.file_id && host ? `${proto}://${host}/api/widget/files/${row.file_id}` : row.file_url,
+    }));
+    return res.json({ unreadCount: enrichedPushes.length, pushes: enrichedPushes });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("Erreur GET /widget/pushes/pending:", err.message);
