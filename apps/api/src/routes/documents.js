@@ -6,6 +6,35 @@ const { logProviderError } = require('../services/errorLogger');
 
 const router = express.Router();
 
+function normalizeMicroQuestion(raw) {
+  if (!raw || typeof raw !== "object") {
+    return { enabled: false, question: "", options: ["", "", ""], correct_index: 0 };
+  }
+  const enabled = Boolean(raw.enabled);
+  const question = String(raw.question || "").trim().slice(0, 500);
+  const rawOpts = Array.isArray(raw.options) ? raw.options : [];
+  const options = [0, 1, 2].map((i) => String(rawOpts[i] ?? "").trim().slice(0, 300));
+  const idx = Number(raw.correct_index);
+  const correct_index = Number.isInteger(idx) && idx >= 0 && idx <= 2 ? idx : 0;
+  if (enabled) {
+    if (!question) {
+      return { error: "L'intitulé de la micro-question est requis quand elle est activée." };
+    }
+    if (options.some((o) => !o)) {
+      return { error: "Les 3 propositions du QCM sont requises quand la micro-question est activée." };
+    }
+  }
+  return {
+    value: {
+      enabled,
+      question,
+      options,
+      correct_index,
+    },
+  };
+}
+
+
 function toVector1536Literal(embedding) {
   const targetDim = 1536;
   const arr = Array.isArray(embedding) ? embedding.slice(0, targetDim) : [];
@@ -60,6 +89,7 @@ router.get('/documents', async (req, res) => {
          d.status,
          d.audience_scope,
          d.requires_acknowledgment,
+         d.micro_question,
          d.is_shared_base,
          d.published_at,
          d.created_at,
@@ -104,6 +134,7 @@ router.post('/documents', async (req, res) => {
       status = 'published',
       audience_scope = 'all',
       requires_acknowledgment = false,
+      micro_question = null,
       file_url = null,
     } = req.body || {};
 
@@ -117,6 +148,11 @@ router.post('/documents', async (req, res) => {
       return res.status(400).json({ status: 'error', message: 'Field "content" is required' });
     }
 
+    const mqCheck = normalizeMicroQuestion(micro_question);
+    if (mqCheck.error) {
+      return res.status(400).json({ status: "error", message: mqCheck.error });
+    }
+    const cleanMicroQuestion = mqCheck.value;
     const cleanTitle = title.trim().slice(0, 255);
     const cleanModule = module_code.trim().slice(0, 50);
     const cleanDomain = cleanModule.startsWith('custom_') ? cleanModule : null;
@@ -204,10 +240,11 @@ router.post('/documents', async (req, res) => {
          status,
          audience_scope,
          requires_acknowledgment,
+         micro_question,
          published_at
        )
-       VALUES ($1, false, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       RETURNING id, module_code, title, version, sha256_hash, status, requires_acknowledgment, published_at, created_at`,
+       VALUES ($1, false, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11)
+       RETURNING id, module_code, title, version, sha256_hash, status, requires_acknowledgment, micro_question, published_at, created_at`,
       [
         req.tenant.id,
         cleanModule,
@@ -218,6 +255,7 @@ router.post('/documents', async (req, res) => {
         cleanStatus,
         String(audience_scope).slice(0, 100),
         Boolean(requires_acknowledgment),
+        JSON.stringify(cleanMicroQuestion),
         publishedAt,
       ]
     );

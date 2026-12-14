@@ -35,6 +35,69 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
   const [quizOptions, setQuizOptions] = useState(["", "", ""]);
   const [correctOption, setCorrectOption] = useState("");
   const [pushSending, setPushSending] = useState(false);
+  const loadFollowUp = async () => {
+    setFollowUpLoading(true);
+    try {
+      const res = await fetch(`${apiBase}/acknowledgments/follow-up`, {
+        headers: token ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } : { "Content-Type": "application/json" },
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (Array.isArray(json.items)) {
+        setFollowUpItems(json.items);
+      }
+    } catch {
+      // Silencieux si indisponible
+    } finally {
+      setFollowUpLoading(false);
+    }
+  };
+
+  const handleRemindUser = async (item) => {
+    const key = `${item.document_id}:${item.user_id || item.user_email}`;
+    if (!item.document_id || remindingKey === key) return;
+    setRemindingKey(key);
+    setFeedback("");
+    try {
+      const res = await fetch(`${apiBase}/acknowledgments/remind`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } : { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          document_id: item.document_id,
+          user_id: item.user_id || null,
+          user_email: item.user_email || null,
+          message: "Un document attend toujours votre validation.",
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.message || "Erreur relance");
+      const remindedAt = json.reminder?.reminded_at || new Date().toISOString();
+      setFollowUpItems((prev) =>
+        prev.map((row) => {
+          const rKey = `${row.document_id}:${row.user_id || row.user_email}`;
+          return rKey === key
+            ? { ...row, reminded_at: remindedAt, reminder_message: "Un document attend toujours votre validation." }
+            : row;
+        })
+      );
+      setFeedback(`Relance enregistrée pour ${item.user_email || item.full_name || "collaborateur"} à ${new Date(remindedAt).toLocaleTimeString("fr-FR")}.`);
+    } catch (err) {
+      setFeedback(err.message || "Impossible d'envoyer la relance.");
+    } finally {
+      setRemindingKey("");
+    }
+  };
+
+  useEffect(() => {
+    if (apiBase) {
+      loadFollowUp();
+    }
+  }, [apiBase, token]);
+
+  const [followUpItems, setFollowUpItems] = useState([]);
+  const [followUpFilter, setFollowUpFilter] = useState("all"); // "all" | "unanswered" | "unacknowledged"
+  const [followUpLoading, setFollowUpLoading] = useState(false);
+  const [remindingKey, setRemindingKey] = useState("");
 
   const headers = useMemo(() => ({ "Content-Type": "application/json", "x-referent-token": token }), [token]);
 
@@ -515,6 +578,113 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
           );
         })}
       </div>
+      <div className="bg-white border rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-semibold text-sm">Suivi micro-questions & émargements ({followUpItems.length})</h3>
+            <p className="text-[11px] text-slate-500">
+              Dernier essai horodaté (réussi / échec), état d'émargement et relance manuelle.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setFollowUpFilter("all")}
+              className={`px-2.5 py-1 rounded-lg border ${followUpFilter === "all" ? "bg-slate-900 text-white border-slate-900" : "bg-white text-slate-700 border-slate-200"}`}
+            >
+              Tous
+            </button>
+            <button
+              type="button"
+              onClick={() => setFollowUpFilter("unanswered")}
+              className={`px-2.5 py-1 rounded-lg border ${followUpFilter === "unanswered" ? "bg-amber-600 text-white border-amber-600" : "bg-white text-slate-700 border-slate-200"}`}
+            >
+              Non répondu
+            </button>
+            <button
+              type="button"
+              onClick={() => setFollowUpFilter("unacknowledged")}
+              className={`px-2.5 py-1 rounded-lg border ${followUpFilter === "unacknowledged" ? "bg-rose-600 text-white border-rose-600" : "bg-white text-slate-700 border-slate-200"}`}
+            >
+              Non émargé
+            </button>
+            <button
+              type="button"
+              onClick={loadFollowUp}
+              disabled={followUpLoading}
+              className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700"
+            >
+              {followUpLoading ? "..." : "Actualiser"}
+            </button>
+          </div>
+        </div>
+
+        {(() => {
+          const filtered = followUpItems.filter((item) => {
+            if (followUpFilter === "unanswered") {
+              return item.qcm_passed === null || item.qcm_passed === undefined || !item.qcm_answered_at;
+            }
+            if (followUpFilter === "unacknowledged") {
+              return !item.acknowledged_at;
+            }
+            return true;
+          });
+
+          if (filtered.length === 0) {
+            return <p className="text-xs text-slate-500">Aucun dossier correspondant au filtre sélectionné.</p>;
+          }
+
+          return (
+            <div className="space-y-2">
+              {filtered.map((item) => {
+                const rowKey = `${item.document_id}:${item.user_id || item.user_email}`;
+                const isUnanswered = item.qcm_passed === null || item.qcm_passed === undefined || !item.qcm_answered_at;
+                const isAcknowledged = Boolean(item.acknowledged_at);
+                return (
+                  <div key={rowKey} className="border rounded-lg p-3 text-xs flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="font-semibold text-slate-900">
+                        {item.user_email} {item.full_name ? `(${item.full_name})` : ""} — <span className="text-indigo-700">{item.document_title}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className={`px-2 py-0.5 rounded border font-medium ${isUnanswered ? "bg-amber-50 text-amber-800 border-amber-200" : item.qcm_passed ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-rose-50 text-rose-800 border-rose-200"}`}>
+                          {isUnanswered
+                            ? "Non répondu"
+                            : item.qcm_passed
+                              ? `Dernier essai : Réussi (${new Date(item.qcm_answered_at).toLocaleString("fr-FR")})`
+                              : `Dernier essai : Échec (${new Date(item.qcm_answered_at).toLocaleString("fr-FR")})`}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded border font-medium ${isAcknowledged ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-100 text-slate-700 border-slate-200"}`}>
+                          {isAcknowledged
+                            ? `Émargé (${new Date(item.acknowledged_at).toLocaleString("fr-FR")})`
+                            : "Non émargé"}
+                        </span>
+                        {item.reminded_at && (
+                          <span className="text-slate-500">
+                            Relancé le {new Date(item.reminded_at).toLocaleString("fr-FR")}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {!isAcknowledged && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemindUser(item)}
+                        disabled={remindingKey === rowKey}
+                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-medium shrink-0 disabled:opacity-50"
+                      >
+                        {remindingKey === rowKey ? "Relance..." : "Relance"}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
+      </div>
+
       <div className="bg-white border rounded-xl p-4 space-y-2">
         <h3 className="font-semibold text-sm">Réponses & preuves SHA-256 ({pushResponses.length})</h3>
         {pushResponses.length === 0 ? (

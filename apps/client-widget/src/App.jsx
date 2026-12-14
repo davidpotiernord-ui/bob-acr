@@ -13,6 +13,7 @@ import {
 import WidgetAuthBar from "./components/WidgetAuthBar";
 import {
   askBob,
+  submitQcmAttempt,
   acknowledgeDocument,
   escalateQuery,
   loadTrackedEscalations,
@@ -67,6 +68,7 @@ export default function App() {
   const [selectedExcerpt, setSelectedExcerpt] = useState(null);
   const [loading, setLoading] = useState(false);
   const [ackState, setAckState] = useState({});
+  const [qcmState, setQcmState] = useState({});
   const [escalateState, setEscalateState] = useState({});
   const [trackedItems, setTrackedItems] = useState([]);
   const [syncingInbox, setSyncingInbox] = useState(false);
@@ -321,8 +323,7 @@ useEffect(() => {
     }
   };
 
-  const handleAck = async (ackKey, documentId) => {
-    if (!ackKey || !documentId || ackState[ackKey] === 'loading') return;
+  const finalizeAck = async (ackKey, documentId) => {
     setAckState((prev) => ({ ...prev, [ackKey]: 'loading' }));
     try {
       const res = await acknowledgeDocument({ documentId });
@@ -337,6 +338,84 @@ useEffect(() => {
       }));
     } catch {
       setAckState((prev) => ({ ...prev, [ackKey]: 'error' }));
+    }
+  };
+
+  const handleAck = async (ackKey, documentId, microQuestion = null) => {
+    if (!ackKey || !documentId || ackState[ackKey] === 'loading') return;
+    const mq = microQuestion && microQuestion.enabled && Array.isArray(microQuestion.options) && microQuestion.options.length === 3
+      ? microQuestion
+      : null;
+    const currentQcm = qcmState[ackKey];
+    if (mq && currentQcm?.passed !== true) {
+      setQcmState((prev) => ({
+        ...prev,
+        [ackKey]: {
+          open: true,
+          passed: prev[ackKey]?.passed === true,
+          submitting: false,
+          selectedIndex: prev[ackKey]?.selectedIndex ?? null,
+          feedback: prev[ackKey]?.feedback || '',
+          error: false,
+        },
+      }));
+      return;
+    }
+    await finalizeAck(ackKey, documentId);
+  };
+
+  const handleSelectQcmOption = async (ackKey, documentId, selectedIndex) => {
+    if (!ackKey || !documentId || qcmState[ackKey]?.submitting) return;
+    setQcmState((prev) => ({
+      ...prev,
+      [ackKey]: {
+        ...(prev[ackKey] || {}),
+        open: true,
+        submitting: true,
+        selectedIndex,
+        error: false,
+      },
+    }));
+    try {
+      const res = await submitQcmAttempt({ documentId, selectedIndex });
+      if (res.passed) {
+        setQcmState((prev) => ({
+          ...prev,
+          [ackKey]: {
+            open: false,
+            passed: true,
+            submitting: false,
+            selectedIndex,
+            feedback: res.message || "Réponse exacte, vous pouvez valider l'émargement.",
+            error: false,
+          },
+        }));
+        await finalizeAck(ackKey, documentId);
+      } else {
+        setQcmState((prev) => ({
+          ...prev,
+          [ackKey]: {
+            open: true,
+            passed: false,
+            submitting: false,
+            selectedIndex,
+            feedback: 'Réponse inexacte, relisez le passage concerné et réessayez',
+            error: true,
+          },
+        }));
+      }
+    } catch {
+      setQcmState((prev) => ({
+        ...prev,
+        [ackKey]: {
+          ...(prev[ackKey] || {}),
+          open: true,
+          passed: false,
+          submitting: false,
+          feedback: 'Réponse inexacte, relisez le passage concerné et réessayez',
+          error: true,
+        },
+      }));
     }
   };
 
@@ -597,33 +676,69 @@ useEffect(() => {
                           </div>
                         ))}
 
-                        {canAcknowledge && (
-                          <div className="pt-1.5">
-                            {typeof currentAck === 'object' && currentAck.status === 'signed' ? (
-                              <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                <span>
-                                  Émargé à {currentAck.at} ({currentAck.docTitle})
-                                  {currentAck.sha256 ? ` • SHA-256 ${currentAck.sha256.slice(0, 12)}…` : ''}
-                                </span>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleAck(ackKey, primaryDocId)}
-                                disabled={currentAck === 'loading'}
-                                className="w-full text-[11px] font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg px-2.5 py-1.5 flex items-center justify-center gap-1.5 transition"
-                              >
-                                <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
-                                <span>
-                                  {currentAck === 'loading'
-                                    ? 'Enregistrement de la preuve...'
-                                    : 'Émarger la prise de connaissance (SHA-256)'}
-                                </span>
-                              </button>
-                            )}
-                          </div>
-                        )}
+                        {canAcknowledge && (() => {
+                          const primarySrc = msg.sources[0] || {};
+                          const mq = primarySrc.micro_question && primarySrc.micro_question.enabled && Array.isArray(primarySrc.micro_question.options) && primarySrc.micro_question.options.length === 3
+                            ? primarySrc.micro_question
+                            : null;
+                          const currentQcm = ackKey ? qcmState[ackKey] : null;
+                          const needsQcmBeforeAck = Boolean(mq) && currentQcm?.passed !== true && !(typeof currentAck === 'object' && currentAck.status === 'signed');
+
+                          return (
+                            <div className="pt-1.5 space-y-2">
+                              {typeof currentAck === 'object' && currentAck.status === 'signed' ? (
+                                <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">
+                                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>
+                                    Émargé à {currentAck.at} ({currentAck.docTitle})
+                                    {currentAck.sha256 ? ` • SHA-256 ${currentAck.sha256.slice(0, 12)}…` : ''}
+                                  </span>
+                                </div>
+                              ) : (
+                                <>
+                                  {needsQcmBeforeAck && currentQcm?.open && (
+                                    <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-2.5 space-y-2 text-[11px] text-slate-800">
+                                      <p className="font-semibold text-indigo-950">{mq.question}</p>
+                                      <div className="space-y-1.5">
+                                        {mq.options.map((opt, oIdx) => (
+                                          <button
+                                            key={oIdx}
+                                            type="button"
+                                            disabled={Boolean(currentQcm?.submitting)}
+                                            onClick={() => handleSelectQcmOption(ackKey, primaryDocId, oIdx)}
+                                            className="w-full text-left px-2.5 py-1.5 rounded-md border border-slate-200 bg-white hover:border-indigo-400 hover:bg-indigo-50/50 text-slate-800 transition disabled:opacity-50"
+                                          >
+                                            {opt}
+                                          </button>
+                                        ))}
+                                      </div>
+                                      {currentQcm?.feedback && (
+                                        <p className={currentQcm.error ? "text-rose-700 font-medium" : "text-emerald-700 font-medium"}>
+                                          {currentQcm.feedback}
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAck(ackKey, primaryDocId, mq)}
+                                    disabled={currentAck === 'loading' || Boolean(currentQcm?.submitting)}
+                                    className="w-full text-[11px] font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg px-2.5 py-1.5 flex items-center justify-center gap-1.5 transition"
+                                  >
+                                    <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                      {currentAck === 'loading'
+                                        ? 'Enregistrement de la preuve...'
+                                        : needsQcmBeforeAck
+                                          ? 'Répondre à la micro-question pour émarger'
+                                          : 'Émarger la prise de connaissance (SHA-256)'}
+                                    </span>
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>

@@ -648,6 +648,10 @@ return <DedicatedReferentPortal token={activeRefToken} apiBase={API_BASE} />;
   const [moduleCode, setModuleCode] = useState('socle_ri');
   const [version, setVersion] = useState('1.0');
   const [requiresAck, setRequiresAck] = useState(true);
+  const [microQuestionEnabled, setMicroQuestionEnabled] = useState(false);
+  const [microQuestionPrompt, setMicroQuestionPrompt] = useState('');
+  const [microQuestionOptions, setMicroQuestionOptions] = useState(['', '', '']);
+  const [microQuestionCorrectIndex, setMicroQuestionCorrectIndex] = useState(0);
   const [content, setContent] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -809,12 +813,24 @@ return <DedicatedReferentPortal token={activeRefToken} apiBase={API_BASE} />;
           module_code: moduleCode,
           version,
           requires_acknowledgment: requiresAck,
+          micro_question: microQuestionEnabled
+            ? {
+                enabled: true,
+                question: microQuestionPrompt.trim(),
+                options: microQuestionOptions.map((o) => o.trim()),
+                correct_index: Number(microQuestionCorrectIndex),
+              }
+            : { enabled: false, question: '', options: ['', '', ''], correct_index: 0 },
           content,
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setTitle('');
       setContent('');
+      setMicroQuestionEnabled(false);
+      setMicroQuestionPrompt('');
+      setMicroQuestionOptions(['', '', '']);
+      setMicroQuestionCorrectIndex(0);
       await fetchAll();
     } catch (err) {
       setErrorMsg(`Erreur lors de l'ingestion : ${err.message}`);
@@ -1393,6 +1409,72 @@ return <DedicatedReferentPortal token={activeRefToken} apiBase={API_BASE} />;
                     rows={4}
                     value={content}
                     onChange={(e) => setContent(e.target.value)}
+                  />
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={microQuestionEnabled}
+                      onChange={(e) => setMicroQuestionEnabled(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>Exiger une micro-question (QCM à 3 choix, 1 bonne réponse) avant émargement</span>
+                  </label>
+
+                  {microQuestionEnabled && (
+                    <div className="space-y-2.5 pt-1">
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Question (1 question)
+                        </label>
+                        <input
+                          type="text"
+                          value={microQuestionPrompt}
+                          onChange={(e) => setMicroQuestionPrompt(e.target.value)}
+                          placeholder="Ex. : Quel est le délai de signalement d'une anomalie ?"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {[0, 1, 2].map((idx) => (
+                          <div key={idx}>
+                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                              Choix {idx + 1}
+                            </label>
+                            <input
+                              type="text"
+                              value={microQuestionOptions[idx] || ''}
+                              onChange={(e) => {
+                                const next = [...microQuestionOptions];
+                                next[idx] = e.target.value;
+                                setMicroQuestionOptions(next);
+                              }}
+                              placeholder={`Proposition ${idx + 1}`}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                            />
+                          </div>
+                        ))}
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                          Bonne réponse (1 seule)
+                        </label>
+                        <select
+                          value={microQuestionCorrectIndex}
+                          onChange={(e) => setMicroQuestionCorrectIndex(Number(e.target.value))}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900"
+                        >
+                          <option value={0}>Choix 1</option>
+                          <option value={1}>Choix 2</option>
+                          <option value={2}>Choix 3</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
                     placeholder="Collez ici les articles ou règles applicables à indexer dans BOB..."
                     className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                     required

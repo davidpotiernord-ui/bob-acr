@@ -121,6 +121,15 @@ export const fetchEscalationsStatus = (queryIds = []) =>
 export const acknowledgeEscalationAnswer = ({ queryId }) =>
   postJson(`/api/escalations/${queryId}/acknowledge`, {});
 
+export async function submitQcmAttempt({ documentId, selectedIndex, userEmail }) {
+  const { userEmail: defaultEmail } = await resolveAuthHeaders();
+  return postJson('/api/acknowledgments/qcm-attempt', {
+    document_id: documentId,
+    selected_index: selectedIndex,
+    user_email: userEmail || defaultEmail,
+  });
+}
+
 export async function acknowledgeDocument({ documentId, userEmail }) {
   const { userEmail: defaultEmail } = await resolveAuthHeaders();
   return postJson('/api/acknowledgments', {
