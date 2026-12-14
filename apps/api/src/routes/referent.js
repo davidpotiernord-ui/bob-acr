@@ -79,15 +79,28 @@ async function referentTokenAuth(req, res, next) {
   if (!rawToken) return res.status(401).json({ status: "error", message: "Jeton référent requis." });
   try {
     const tokenHash = crypto.createHash("sha256").update(rawToken, "utf8").digest("hex");
-    const { rows } = await db.query(
-      `SELECT r.id, r.tenant_id, r.full_name, r.email, r.role, r.access_level, r.scopes,
-              r.access_token_expires_at, r.access_token_revoked_at, t.name AS tenant_name
-       FROM tenant_referents r
-       JOIN tenants t ON t.id = r.tenant_id
-       WHERE r.access_token_hash = $1
-       LIMIT 1`,
-      [tokenHash]
-    );
+    const authClient = await db.pool.connect();
+    let rows = [];
+    try {
+      await authClient.query("BEGIN");
+      await authClient.query("SELECT set_config('app.provider_mode', 'on', true)");
+      const resAuth = await authClient.query(
+        `SELECT r.id, r.tenant_id, r.full_name, r.email, r.role, r.access_level, r.scopes,
+                r.access_token_expires_at, r.access_token_revoked_at, t.name AS tenant_name
+         FROM tenant_referents r
+         JOIN tenants t ON t.id = r.tenant_id
+         WHERE r.access_token_hash = $1
+         LIMIT 1`,
+        [tokenHash]
+      );
+      await authClient.query("COMMIT");
+      rows = resAuth.rows;
+    } catch (e) {
+      await authClient.query("ROLLBACK").catch(() => {});
+      throw e;
+    } finally {
+      authClient.release();
+    }
     if (!rows.length) return res.status(401).json({ status: "error", message: "Lien référent invalide." });
     if (rows[0].access_token_revoked_at) {
       return res.status(401).json({ status: "error", message: "Lien référent révoqué." });
