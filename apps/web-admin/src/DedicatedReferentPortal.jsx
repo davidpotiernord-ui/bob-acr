@@ -34,6 +34,7 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
   const [pushDocId, setPushDocId] = useState("");
   const [quizOptions, setQuizOptions] = useState(["", "", ""]);
   const [correctOption, setCorrectOption] = useState("");
+  const [attachQuizToAck, setAttachQuizToAck] = useState(false);
   const [pushSending, setPushSending] = useState(false);
   const loadFollowUp = async () => {
     setFollowUpLoading(true);
@@ -167,8 +168,8 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
           title: pushTitle.trim(),
           body: pushBody.trim(),
           documentId: pushType === "acknowledgment" && pushDocId ? pushDocId : null,
-          options: pushType === "quiz" ? quizOptions.map((o) => o.trim()).filter(Boolean) : [],
-          correctOption: pushType === "quiz" ? correctOption.trim() : null,
+          options: (pushType === "quiz" || (pushType === "acknowledgment" && attachQuizToAck)) ? quizOptions.map((o) => o.trim()).filter(Boolean) : [],
+          correctOption: (pushType === "quiz" || (pushType === "acknowledgment" && attachQuizToAck)) ? correctOption.trim() : null,
         }),
       });
       const json = await res.json();
@@ -178,6 +179,7 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
       setPushDocId("");
       setQuizOptions(["", "", ""]);
       setCorrectOption("");
+      setAttachQuizToAck(false);
       setFeedback("Notification poussée vers l'extension et le widget BOB.");
       await loadPortal();
     } catch (e) {
@@ -416,6 +418,7 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
             </div>
           </div>
           {pushType === "acknowledgment" && (
+            <div className="space-y-2">
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">Document / Mise à jour à faire valider</label>
               <select value={pushDocId} onChange={(e) => setPushDocId(e.target.value)} className="w-full border rounded p-2 text-sm">
@@ -426,6 +429,11 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
                   </option>
                 ))}
               </select>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input type="checkbox" checked={attachQuizToAck} onChange={(e) => setAttachQuizToAck(e.target.checked)} />
+              Joindre une micro-question rattachée à ce document
+            </label>
             </div>
           )}
           <input
@@ -443,7 +451,7 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
             className="w-full border rounded p-2 text-sm"
             required
           />
-          {pushType === "quiz" && (
+          {(pushType === "quiz" || (pushType === "acknowledgment" && attachQuizToAck)) && (
             <div className="space-y-2 pt-1">
               <p className="text-xs font-medium text-slate-600">Réponses proposées</p>
               {quizOptions.map((o, idx) => (
