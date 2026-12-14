@@ -335,14 +335,40 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
       )}
       {activeTab === "push" && ref.canPush && (
         <form onSubmit={handleSendPush} className="bg-white border rounded-xl p-4 space-y-3">
-          <select value={pushType} onChange={(e) => setPushType(e.target.value)} className="border rounded p-2 text-sm">
-            <option value="acknowledgment">Emargement</option>
-            <option value="quiz">Micro-sondage</option>
-          </select>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Type de diffusion</label>
+              <select value={pushType} onChange={(e) => setPushType(e.target.value)} className="w-full border rounded p-2 text-sm">
+                <option value="acknowledgment">Vérification de lecture / Mise à jour (Émargement)</option>
+                <option value="quiz">Micro-question / Sondage de connaissances</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Domaine cible</label>
+              <select value={pushScope} onChange={(e) => setPushScope(e.target.value)} className="w-full border rounded p-2 text-sm">
+                {(ref.scopes || []).map((sc) => (
+                  <option key={sc} value={sc}>{sc}</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {pushType === "acknowledgment" && (
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Document / Mise à jour à faire valider</label>
+              <select value={pushDocId} onChange={(e) => setPushDocId(e.target.value)} className="w-full border rounded p-2 text-sm">
+                <option value="">— Aucun document lié (simple prise de connaissance) —</option>
+                {(data.documents || []).map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.title} {doc.version ? `(v${doc.version})` : ""} — {doc.module_code || "socle_ri"}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <input
             value={pushTitle}
             onChange={(e) => setPushTitle(e.target.value)}
-            placeholder="Titre"
+            placeholder={pushType === "quiz" ? "Question courte (ex : Quel délai pour notifier une violation RGPD ?)" : "Objet (ex : Mise à jour Charte Informatique v2.1)"}
             className="w-full border rounded p-2 text-sm"
             required
           />
@@ -350,12 +376,13 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
             rows={2}
             value={pushBody}
             onChange={(e) => setPushBody(e.target.value)}
-            placeholder="Message"
+            placeholder={pushType === "quiz" ? "Contexte ou précision complémentaire..." : "Résumé des changements à lire et valider..."}
             className="w-full border rounded p-2 text-sm"
             required
           />
           {pushType === "quiz" && (
-            <div className="space-y-1">
+            <div className="space-y-2 pt-1">
+              <p className="text-xs font-medium text-slate-600">Réponses proposées</p>
               {quizOptions.map((o, idx) => (
                 <input
                   key={idx}
@@ -365,16 +392,23 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
                   className="w-full border rounded p-2 text-sm"
                 />
               ))}
-              <input
-                value={correctOption}
-                onChange={(e) => setCorrectOption(e.target.value)}
-                placeholder="Bonne reponse"
-                className="w-full border rounded p-2 text-sm"
-              />
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Bonne réponse attendue (pour mesurer le niveau de connaissance)</label>
+                <select
+                  value={correctOption}
+                  onChange={(e) => setCorrectOption(e.target.value)}
+                  className="w-full border rounded p-2 text-sm"
+                >
+                  <option value="">Aucune (sondage d'opinion sans notation)</option>
+                  {quizOptions.map((o) => o.trim()).filter(Boolean).map((opt, idx) => (
+                    <option key={idx} value={opt}>{opt}</option>
+                  ))}
+                </select>
+              </div>
             </div>
           )}
           <button type="submit" disabled={pushSending} className="px-4 py-2 bg-emerald-600 disabled:opacity-50 text-white rounded text-sm font-medium">
-            {pushSending ? "Diffusion en cours..." : "Diffuser"}
+            {pushSending ? "Diffusion en cours..." : "Diffuser aux collaborateurs"}
           </button>
         </form>
       )}
