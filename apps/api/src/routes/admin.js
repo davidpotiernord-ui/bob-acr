@@ -154,7 +154,7 @@ async function dispatchReferentEmail({ name, email, accessLevel, scopes, tenantN
   return { sent: true };
 }
 
-router.get("/admin/overview", async (req, res) => {
+router.get("/admin/overview", requireAdminRole, async (req, res) => {
   await ensureAdminSchema();
   const client = await db.pool.connect();
   try {
@@ -218,7 +218,7 @@ router.get("/admin/overview", async (req, res) => {
   }
 });
 
-router.get("/admin/escalations", async (req, res) => {
+router.get("/admin/escalations", requireAdminRole, async (req, res) => {
   await ensureAdminSchema();
   const client = await db.pool.connect();
   try {
@@ -347,7 +347,7 @@ router.post("/admin/escalations/:queryId/reply", requireAdminRole, async (req, r
   }
 });
 
-router.get("/admin/referents", async (req, res) => {
+router.get("/admin/referents", requireAdminRole, async (req, res) => {
   await ensureAdminSchema();
   const client = await db.pool.connect();
   try {
@@ -699,7 +699,7 @@ router.post("/admin/referents/notify", requireAdminRole, async (req, res) => {
 });
 
 
-router.get("/admin/pushes/responses", async (req, res) => {
+router.get("/admin/pushes/responses", requireAdminRole, async (req, res) => {
   const tenantId = req.tenant && req.tenant.id;
   if (!tenantId) return res.status(401).json({ status: "error", message: "Tenant requis." });
   const client = await db.pool.connect();
@@ -727,7 +727,7 @@ router.get("/admin/pushes/responses", async (req, res) => {
 });
 
 
-router.get("/admin/domains", async (req, res) => {
+router.get("/admin/domains", requireAdminRole, async (req, res) => {
   const tenantId = req.tenant && req.tenant.id;
   if (!tenantId) return res.status(401).json({ status: "error", message: "Tenant requis." });
 
