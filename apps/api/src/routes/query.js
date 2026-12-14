@@ -241,7 +241,8 @@ Règles de sécurité impératives :
 - Cite explicitement le titre et la version des documents sources utilisés.
 - Si l'information n'est pas suffisamment étayée par les extraits, indique clairement que tu n'as pas la confirmation dans les documents disponibles.`;
 
-      const userPrompt = `<question_utilisateur>\n${cleanQuestion}\n</question_utilisateur>${usageContext ? `\n<contexte_navigation>${usageContext}</contexte_navigation>` : ""}\n\n<extraits_documentaires>\n${contextBlock}\n</extraits_documentaires>`;
+      const escapeXmlDelimiters = (str) => String(str || "").replace(/<\/?(question_utilisateur|contexte_navigation|extraits_documentaires)>/gi, "[balise_bloquee]");
+      const userPrompt = `<question_utilisateur>\n${escapeXmlDelimiters(cleanQuestion)}\n</question_utilisateur>${usageContext ? `\n<contexte_navigation>${escapeXmlDelimiters(usageContext)}</contexte_navigation>` : ""}\n\n<extraits_documentaires>\n${escapeXmlDelimiters(contextBlock)}\n</extraits_documentaires>`;
 
       rawAnswer = await generateAnswer({
         systemPrompt,

@@ -10,7 +10,27 @@ const providerRoute = require("./routes/provider");
 const app = express();
 if (process.env.NODE_ENV === "production") app.set("trust proxy", 1);
 app.use(helmet());
-app.use(cors());
+const ALLOWED_ORIGINS = new Set(
+  (process.env.CORS_ALLOWED_ORIGINS || "https://bob-acr-api.osc-fr1.scalingo.io,https://bob-acr-admin.osc-fr1.scalingo.io,https://teams.microsoft.com,https://teams.cloud.microsoft")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean)
+);
+app.use(cors({
+  origin(origin, cb) {
+    if (!origin) return cb(null, true);
+    if (
+      ALLOWED_ORIGINS.has(origin) ||
+      origin.startsWith("chrome-extension://") ||
+      origin.startsWith("extension://") ||
+      (process.env.NODE_ENV !== "production" && (() => { try { const u = new URL(origin); return u.hostname === "localhost" || u.hostname === "127.0.0.1"; } catch { return false; } })())
+    ) {
+      return cb(null, true);
+    }
+    return cb(new Error("CORS origin not allowed"));
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: "2mb" }));
 
 function createRateLimiter({ windowMs, max, keyFn, message }) {
