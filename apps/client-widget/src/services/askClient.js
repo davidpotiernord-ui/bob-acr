@@ -145,12 +145,12 @@ export async function fetchPendingPushes() {
   return res.json();
 }
 
-export async function respondToPush(pushId, { selectedOption = null, freeText = null } = {}) {
+export async function respondToPush(pushId, { selectedOption = null, freeText = null, acknowledgeDocument = true } = {}) {
   const { baseUrl, headers, userEmail } = await resolveAuthHeaders();
   const res = await fetch(`${baseUrl}/api/widget/pushes/${pushId}/respond`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ userIdentifier: userEmail, selectedOption, freeText }),
+    body: JSON.stringify({ userIdentifier: userEmail, selectedOption, freeText, acknowledgeDocument }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.message || 'Erreur envoi réponse');

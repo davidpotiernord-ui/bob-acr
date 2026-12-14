@@ -253,8 +253,16 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
     triggerDownload(`audit-bob-${stamp}.json`, "application/json;charset=utf-8", JSON.stringify(payload, null, 2));
   };
 
+  const formatParisDate = (val) => {
+    if (!val) return "";
+    const d = new Date(val);
+    if (Number.isNaN(d.getTime())) return String(val);
+    return d.toLocaleString("fr-FR", { timeZone: "Europe/Paris" });
+  };
+
   const handleExportCsv = () => {
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    const parisNow = new Date().toLocaleString("sv-SE", { timeZone: "Europe/Paris" });
+    const stamp = parisNow.slice(0, 19).replace(/[: ]/g, "-");
     const escCsv = (val) => `"${String(val ?? "").replaceAll("\"", "\"\"")}"`;
     const headers = [
       "responded_at",
@@ -270,7 +278,7 @@ export default function DedicatedReferentPortal({ token, apiBase }) {
       headers.join(";"),
       ...pushResponses.map((r) =>
         [
-          r.responded_at,
+          formatParisDate(r.responded_at),
           r.module_code,
           r.push_type,
           r.push_title,
