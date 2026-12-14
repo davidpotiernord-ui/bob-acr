@@ -14,6 +14,20 @@ async function runQuery(text, params) {
   if (db && db.pool && typeof db.pool.query === "function") return db.pool.query(text, params);
   throw new Error("Pool PostgreSQL indisponible");
 }
+async function updateApiKeyLastUsed(tenantId, keyId) {
+  if (!db || !db.pool || typeof db.pool.connect !== "function") return;
+  const c = await db.pool.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query("SELECT set_config('app.current_tenant_id', $1, true)", [String(tenantId)]);
+    await c.query("UPDATE tenant_api_keys SET last_used_at = NOW() WHERE id = $1", [keyId]);
+    await c.query("COMMIT");
+  } catch {
+    await c.query("ROLLBACK").catch(() => {});
+  } finally {
+    c.release();
+  }
+}
 async function tenantAuth(req, res, next) {
   try {
     const rawToken = extractBearerOrApiKey(req);
@@ -32,7 +46,7 @@ async function tenantAuth(req, res, next) {
       if (rows.length === 0) return res.status(401).json({ error: "Clé API invalide ou révoquée" });
       req.authType = "api_key"; req.tenantId = rows[0].tenant_id;
       req.tenant = { id: rows[0].tenant_id, name: rows[0].tenant_name, authMode: rows[0].auth_mode }; req.tenantName = rows[0].tenant_name; req.apiKeyRole = rows[0].role;
-      runQuery("UPDATE tenant_api_keys SET last_used_at = NOW() WHERE id = $1", [rows[0].id]).catch(() => {});
+      updateApiKeyLastUsed(rows[0].tenant_id, rows[0].id).catch(() => {});
       return next();
     }
     if (process.env.NODE_ENV !== "production" && process.env.ALLOW_LEGACY_TENANT_HEADER === "true") {
