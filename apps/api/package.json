@@ -5,7 +5,8 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js"
+    "dev": "node --watch src/server.js",
+    "postinstall": "npm --prefix ../web-admin install --include=dev && npm --prefix ../web-admin run build"
   },
   "dependencies": {
     "cors": "^2.8.5",

@@ -33,19 +33,19 @@ const SESSION_USER_KEY = "bob_session_user";
 
 function getSessionToken() {
   if (typeof window === "undefined") return "";
-  return window.sessionStorage?.getItem(SESSION_TOKEN_KEY) || "";
+  return window.localStorage?.getItem(SESSION_TOKEN_KEY) || "";
 }
 
 function setSessionToken(token) {
   if (typeof window === "undefined") return;
-  if (token) window.sessionStorage?.setItem(SESSION_TOKEN_KEY, token);
-  else window.sessionStorage?.removeItem(SESSION_TOKEN_KEY);
+  if (token) window.localStorage?.setItem(SESSION_TOKEN_KEY, token);
+  else window.localStorage?.removeItem(SESSION_TOKEN_KEY);
 }
 
 function getStoredSessionUser() {
   if (typeof window === "undefined") return null;
   try {
-    return JSON.parse(window.sessionStorage?.getItem(SESSION_USER_KEY) || "null");
+    return JSON.parse(window.localStorage?.getItem(SESSION_USER_KEY) || "null");
   } catch {
     return null;
   }
@@ -53,14 +53,14 @@ function getStoredSessionUser() {
 
 function setStoredSessionUser(user) {
   if (typeof window === "undefined") return;
-  if (user) window.sessionStorage?.setItem(SESSION_USER_KEY, JSON.stringify(user));
-  else window.sessionStorage?.removeItem(SESSION_USER_KEY);
+  if (user) window.localStorage?.setItem(SESSION_USER_KEY, JSON.stringify(user));
+  else window.localStorage?.removeItem(SESSION_USER_KEY);
 }
 
 function getAuthHeaders(extra = {}) {
   const token =
     getSessionToken() ||
-    (typeof window !== "undefined" && window.sessionStorage?.getItem("bob_admin_key")) ||
+    (typeof window !== "undefined" && window.localStorage?.getItem("bob_admin_key")) ||
     import.meta.env.VITE_BOB_ADMIN_KEY ||
     "";
   return {
@@ -74,7 +74,7 @@ const PROVIDER_KEY_STORAGE = "bob_provider_key";
 
 function ProviderConsoleView({ onExit }) {
   const [providerKey, setProviderKey] = useState(() =>
-    typeof window !== "undefined" ? window.sessionStorage?.getItem(PROVIDER_KEY_STORAGE) || "" : ""
+    typeof window !== "undefined" ? window.localStorage?.getItem(PROVIDER_KEY_STORAGE) || "" : ""
   );
   const [keyInput, setKeyInput] = useState(providerKey);
   const [loading, setLoading] = useState(false);
@@ -147,8 +147,8 @@ function ProviderConsoleView({ onExit }) {
     e.preventDefault();
     const cleaned = keyInput.trim();
     if (typeof window !== "undefined") {
-      if (cleaned) window.sessionStorage?.setItem(PROVIDER_KEY_STORAGE, cleaned);
-      else window.sessionStorage?.removeItem(PROVIDER_KEY_STORAGE);
+      if (cleaned) window.localStorage?.setItem(PROVIDER_KEY_STORAGE, cleaned);
+      else window.localStorage?.removeItem(PROVIDER_KEY_STORAGE);
     }
     setProviderKey(cleaned);
     if (cleaned) loadProviderData(cleaned);
@@ -506,7 +506,7 @@ export default function App() {
   const referentToken = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("referent_token") : null;
 const isReferentRoute = typeof window !== "undefined" && window.location.pathname.startsWith("/referent-console");
 const [manualReferentToken, setManualReferentToken] = useState(() =>
-typeof window !== "undefined" ? window.sessionStorage?.getItem("bob_referent_token") || "" : ""
+typeof window !== "undefined" ? window.localStorage?.getItem("bob_referent_token") || "" : ""
 );
 const [referentTokenDraft, setReferentTokenDraft] = useState("");
   const [providerMode, setProviderMode] = useState(() =>
@@ -530,7 +530,7 @@ if (!activeRefToken) {
             e.preventDefault();
             const trimmed = referentTokenDraft.trim();
             if (!trimmed) return;
-            window.sessionStorage?.setItem("bob_referent_token", trimmed);
+            window.localStorage?.setItem("bob_referent_token", trimmed);
             setManualReferentToken(trimmed);
           }}
           className="space-y-3"
@@ -639,7 +639,7 @@ return <DedicatedReferentPortal token={activeRefToken} apiBase={API_BASE} />;
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [adminKeyInput, setAdminKeyInput] = useState(() =>
-    (typeof window !== 'undefined' && window.sessionStorage?.getItem('bob_admin_key')) ||
+    (typeof window !== 'undefined' && window.localStorage?.getItem('bob_admin_key')) ||
     import.meta.env.VITE_BOB_ADMIN_KEY ||
     ''
   );
@@ -1087,7 +1087,7 @@ return <DedicatedReferentPortal token={activeRefToken} apiBase={API_BASE} />;
             type="button"
             onClick={() => {
               if (typeof window !== 'undefined') {
-                window.sessionStorage?.setItem('bob_admin_key', adminKeyInput.trim());
+                window.localStorage?.setItem('bob_admin_key', adminKeyInput.trim());
               }
               fetchAll();
               gov.loadReferents();
@@ -1101,7 +1101,7 @@ return <DedicatedReferentPortal token={activeRefToken} apiBase={API_BASE} />;
             onClick={() => {
               setAdminKeyInput('');
               if (typeof window !== 'undefined') {
-                window.sessionStorage?.removeItem('bob_admin_key');
+                window.localStorage?.removeItem('bob_admin_key');
               }
               fetchAll();
             }}
