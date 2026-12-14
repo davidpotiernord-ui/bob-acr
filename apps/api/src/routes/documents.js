@@ -90,6 +90,7 @@ router.get('/documents', async (req, res) => {
          d.audience_scope,
          d.requires_acknowledgment,
          d.micro_question,
+         d.file_url,
          d.is_shared_base,
          d.published_at,
          d.created_at,

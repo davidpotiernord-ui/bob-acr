@@ -286,8 +286,10 @@ router.get("/widget/pushes/pending", async (req, res) => {
     await client.query("BEGIN");
     await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
     const rows = await client.query(
-      `SELECT p.id, p.module_code, p.push_type, p.title, p.body, p.document_id, p.options_json, p.referent_name, p.created_at
+      `SELECT p.id, p.module_code, p.push_type, p.title, p.body, p.document_id, p.question_prompt, p.options_json, p.referent_name, p.created_at,
+              d.file_url, d.title AS document_title
        FROM referent_pushes p
+       LEFT JOIN documents d ON d.id = p.document_id
        WHERE p.tenant_id = $1
          AND p.active = true
          AND NOT EXISTS (

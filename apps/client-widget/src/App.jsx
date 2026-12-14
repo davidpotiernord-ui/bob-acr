@@ -117,16 +117,19 @@ try {
     } catch {}
   };
 
-  const handlePushAction = async (push, selectedOption) => {
+  const [selectedPushOption, setSelectedPushOption] = useState("");
+
+  const handlePushAction = async (push, selectedOption, shouldAck = true) => {
     setPushBusy(true);
     setPushFeedback("");
     try {
-      const out = await respondToPush(push.id, { selectedOption });
+      const out = await respondToPush(push.id, { selectedOption, acknowledgeDocument: shouldAck });
       if (push.push_type === "quiz" && out.response?.is_correct === false) {
         setPushFeedback("Réponse enregistrée. Attendu : " + (out.correctOption || "voir référent"));
       } else {
         setPushFeedback(push.push_type === "quiz" ? "Réponse enregistrée et horodatée." : "Émargement enregistré avec preuve.");
       }
+      setSelectedPushOption("");
       await syncPendingPushes();
     } catch (e) {
       setPushFeedback(e.message || "Erreur envoi");
@@ -494,14 +497,46 @@ useEffect(() => {
     {pendingPushes[0].question_prompt && (
       <p className="text-xs font-semibold text-indigo-950 pt-0.5">{pendingPushes[0].question_prompt}</p>
     )}
+    {(pendingPushes[0].file_url || pendingPushes[0].document_url) && (
+      <a
+        href={pendingPushes[0].file_url || pendingPushes[0].document_url}
+        target="_blank"
+        rel="noopener noreferrer"
+        download
+        className="inline-flex items-center text-xs font-medium text-indigo-700 underline hover:text-indigo-900"
+      >
+        Télécharger le document joint
+      </a>
+    )}
     {Array.isArray(pendingPushes[0].options_json) && pendingPushes[0].options_json.length > 0 ? (
-      <div className="flex flex-col gap-1.5 pt-1">
-        {pendingPushes[0].options_json.map((opt, idx) => (
-          <button key={idx} type="button" disabled={pushBusy} onClick={() => handlePushAction(pendingPushes[0], opt)} className="text-left text-xs px-2.5 py-1.5 rounded-lg bg-white border border-indigo-200 hover:bg-indigo-100 text-slate-800">{opt}</button>
-        ))}
+      <div className="flex flex-col gap-2 pt-1">
+        <div className="flex flex-col gap-1.5">
+          {pendingPushes[0].options_json.map((opt, idx) => {
+            const active = selectedPushOption === opt;
+            return (
+              <button
+                key={idx}
+                type="button"
+                disabled={pushBusy}
+                onClick={() => setSelectedPushOption(opt)}
+                className={`text-left text-xs px-2.5 py-1.5 rounded-lg border text-slate-800 ${active ? "bg-indigo-100 border-indigo-500 font-semibold" : "bg-white border-indigo-200 hover:bg-indigo-50"}`}
+              >
+                {opt}
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          disabled={pushBusy || !selectedPushOption}
+          onClick={() => handlePushAction(pendingPushes[0], selectedPushOption, true)}
+          className="w-full text-xs font-semibold py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white"
+        >
+          J'ai répondu et j'émarge
+        </button>
       </div>
     ) : (
-      <button type="button" disabled={pushBusy} onClick={() => handlePushAction(pendingPushes[0], "ACK")} className="w-full text-xs font-semibold py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white">J'ai lu et j'émarge</button>
+      <button type="button" disabled={pushBusy} onClick={() => handlePushAction(pendingPushes[0], "ACK", true)} className="w-full text-xs font-semibold py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white">J'ai lu et j'émarge</button>
     )}
     {pushFeedback && <p className="text-[11px] font-medium text-emerald-700">{pushFeedback}</p>}
   </div>
