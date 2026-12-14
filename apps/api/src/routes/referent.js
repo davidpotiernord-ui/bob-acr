@@ -144,16 +144,21 @@ router.post("/referent/pushes", referentTokenAuth, async (req, res) => {
   if (!req.referent.canPush) {
     return res.status(403).json({ status: "error", message: "Droits de diffusion insuffisants pour ce référent." });
   }
-  const { moduleCode, pushType, title, body, documentId, options, correctOption } = req.body || {};
+  const { moduleCode, module_code, pushType, title, body, documentId, options, correctOption } = req.body || {};
   const cleanTitle = typeof title === "string" ? title.trim() : "";
   const cleanBody = typeof body === "string" ? body.trim() : "";
   if (!cleanTitle || !cleanBody) {
     return res.status(400).json({ status: "error", message: "Titre et message obligatoires." });
   }
+  const rawModule = typeof moduleCode === "string" && moduleCode.trim()
+    ? moduleCode.trim()
+    : (typeof module_code === "string" && module_code.trim() ? module_code.trim() : "");
   const allowedForPush = Array.isArray(req.validScopes) ? req.validScopes : ALLOWED_SCOPES;
-  const scope = allowedForPush.includes(moduleCode) && req.referent.scopes.includes(moduleCode)
-    ? moduleCode
-    : (req.referent.scopes[0] || "socle_ri");
+  const referentScopes = Array.isArray(req.referent.scopes) ? req.referent.scopes : [];
+  if (!rawModule || !allowedForPush.includes(rawModule) || !referentScopes.includes(rawModule)) {
+    return res.status(403).json({ status: "error", message: "Périmètre (scope) non autorisé pour ce référent sur ce module." });
+  }
+  const scope = rawModule;
   const type = ["acknowledgment", "quiz", "flash"].includes(pushType) ? pushType : "flash";
   const safeDocId = typeof documentId === "string" && UUID_REGEX.test(documentId) ? documentId : null;
   const cleanOptions = Array.isArray(options) ? options.map((o) => String(o).trim()).filter(Boolean) : [];
