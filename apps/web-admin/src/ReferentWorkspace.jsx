@@ -277,6 +277,40 @@ export function useReferentGovernance({
     } catch {}
   };
 
+  const [rotatingRefId, setRotatingRefId] = useState(null);
+  const [generatedLinks, setGeneratedLinks] = useState({});
+
+  const handleRotateReferentToken = async (refItem) => {
+    if (!canWrite || !refItem?.id) return;
+    setRotatingRefId(refItem.id);
+    try {
+      const res = await fetch(`${apiBase}/admin/referents/${refItem.id}/rotate-token`, {
+        method: "POST",
+        headers: getAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      const token = data?.referent?.accessToken || data?.accessToken;
+      if (!res.ok || !token) {
+        setRefFeedback(data?.message || "Impossible de régénérer le lien référent.");
+        return;
+      }
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const portalUrl = `${origin}/referent-console/?referent_token=${encodeURIComponent(token)}`;
+      setGeneratedLinks((prev) => ({ ...prev, [refItem.id]: portalUrl }));
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(portalUrl).catch(() => {});
+        setRefFeedback(`Nouveau lien généré et copié pour ${refItem.name}.`);
+      } else {
+        setRefFeedback(`Nouveau lien généré pour ${refItem.name} : ${portalUrl}`);
+      }
+    } catch {
+      setRefFeedback("Erreur réseau lors de la régénération du lien référent.");
+    } finally {
+      setRotatingRefId(null);
+    }
+  };
+
   const toggleReferentScope = async (refId, scopeCode) => {
     if (!canWrite) return;
     const target = referents.find((r) => r.id === refId);
@@ -334,6 +368,9 @@ export function useReferentGovernance({
     handleRemoveReferent,
     updateReferentAccess,
     toggleReferentScope,
+    rotatingRefId,
+    generatedLinks,
+    handleRotateReferentToken,
   };
 }
 
@@ -487,7 +524,27 @@ export function ReferentTabContent({
                 className="border border-slate-200 rounded-xl p-4 space-y-2.5 bg-slate-50/50"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {gov.roleMeta.canWrite && (
+                      <button
+                        type="button"
+                        disabled={gov.rotatingRefId === ref.id}
+                        onClick={() => gov.handleRotateReferentToken(ref)}
+                        className="text-[11px] text-emerald-700 hover:text-emerald-900 px-2 py-1 rounded border border-emerald-200 bg-white inline-flex items-center gap-1 font-medium"
+                      >
+                        {gov.rotatingRefId === ref.id ? "Génération..." : "Régénérer & copier le lien"}
+                      </button>
+                    )}
+                    {gov.generatedLinks?.[ref.id] && (
+                      <a
+                        href={gov.generatedLinks[ref.id]}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] text-sky-700 hover:text-sky-900 px-2 py-1 rounded border border-sky-200 bg-white font-medium"
+                      >
+                        Ouvrir
+                      </a>
+                    )}
                     <span className="font-semibold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">
                       {getScopeShort(esc.module_code)}
                     </span>
@@ -690,7 +747,7 @@ export function ReferentTabContent({
                       </button>
                     )}
                     <select
-                      value={isRW ? 'read_write' : 'read_only'}
+                      value={ref.accessLevel || (isRW ? 'read_write' : 'read_only')}
                       disabled={!gov.roleMeta.canWrite || rMeta.allScopes}
                       onChange={(e) => gov.updateReferentAccess(ref.id, e.target.value)}
                       className="bg-white border border-slate-200 rounded-md px-2 py-1 text-[11px] font-medium"
